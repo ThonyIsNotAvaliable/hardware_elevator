@@ -19,6 +19,7 @@ entity elevator_control_unit is
     global_request_valid: in std_logic;
     local_request_valid_floor : in std_logic;
     global_request_valid_floor: in std_logic;
+    current_direction : in direction_t; --Diferente do que foi fornecido pelo professor
     
     -- Sinais de controle para a PO
     load_local_request : out std_logic;
@@ -56,7 +57,7 @@ begin
     end if;
   end process;
 
-  process(reg_current_state, request_at_current, request_above, request_below, door_timer_done)
+  process(reg_current_state, request_at_current, request_above, request_below, door_timer_done, current_direction)
   begin
     next_state <= reg_current_state;
 
@@ -96,7 +97,11 @@ begin
           next_state <= DOOR_CLOSING;
         end if;
       when DOOR_CLOSING =>
-        if request_above = '1' then
+        if current_direction = DIR_UP and request_above = '1' then
+          next_state <= MOVING_UP;
+        elsif current_direction = DIR_DOWN and request_below = '1' then
+          next_state <= MOVING_DOWN;
+        elsif request_above = '1' then
           next_state <= MOVING_UP;
         elsif request_below = '1' then
           next_state <= MOVING_DOWN;
@@ -112,7 +117,7 @@ begin
 
   process(reg_current_state, request_at_current, request_above, 
           request_below, local_request_valid, local_request_valid_floor,
-          global_request_valid, global_request_valid_floor)
+          global_request_valid, global_request_valid_floor, current_direction)
   begin
     move_up               <= '0';
     move_down             <= '0';
@@ -176,7 +181,13 @@ begin
       when DOOR_OPEN =>
         door_timer_enable <= '1';
       when DOOR_CLOSING =>
-        if request_above = '1' then
+        if request_above = '1' and current_direction = DIR_UP then
+          direction_load <= '1';
+          next_direction <= DIR_UP;
+        elsif request_below = '1' and current_direction = DIR_DOWN then
+          direction_load <= '1';
+          next_direction <= DIR_DOWN;
+        elsif request_above = '1' then
           direction_load <= '1';
           next_direction <= DIR_UP;
         elsif request_below = '1' then
@@ -193,6 +204,4 @@ begin
        
   end process;
   
-  
-
 end architecture;

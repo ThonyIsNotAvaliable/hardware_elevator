@@ -49,44 +49,44 @@ signal reg_requests: request_vector_t := (others => '0');
 signal reg_door_timer: integer range 0 to DOOR_OPEN_TIME;
 
 begin
-  process(clk, rst) is
+  process(clk) is
   begin
-    if rst = '1' then
-      reg_floor <= 0;
-      reg_direction <= DIR_IDLE;
-      reg_requests <= (others => '0');
-      reg_door_timer <= 0;
     
-    elsif rising_edge(clk) then
-      if move_up = '1' and reg_floor < 32  then
-        reg_floor <= reg_floor + 1;
-      elsif move_down = '1' and reg_floor > 0 then
-        reg_floor <= reg_floor - 1;
-      end if;
+    if rising_edge(clk) then
+      if rst = '1' then
+        reg_floor <= 0;
+        reg_direction <= DIR_IDLE;
+        reg_requests <= (others => '0');
+        reg_door_timer <= 0;
+      else  
+        if move_up = '1' and reg_floor < 32  then
+          reg_floor <= reg_floor + 1;
+        elsif move_down = '1' and reg_floor > 0 then
+          reg_floor <= reg_floor - 1;
+        end if;
 
-      if direction_load = '1' then
-        reg_direction <= next_direction;
-      end if;
+        if direction_load = '1' then
+          reg_direction <= next_direction;
+        end if;
 
-      if load_local_request = '1' and local_request_floor <= 32 then
-        reg_requests(to_integer(local_request_floor)) <= '1';
-      end if;
+        if load_local_request = '1' and local_request_floor <= 32 then
+          reg_requests(to_integer(local_request_floor)) <= '1';
+        end if;
 
-      if load_global_request = '1' and global_request_floor <= 32 then
-        reg_requests(to_integer(global_request_floor)) <= '1';
-      end if;
+        if load_global_request = '1' and global_request_floor <= 32 then
+          reg_requests(to_integer(global_request_floor)) <= '1';
+        end if;
             
-      if clear_current_request = '1' then
-        reg_requests(reg_floor) <= '0';
-      end if;
+        if clear_current_request = '1' then
+          reg_requests(reg_floor) <= '0';
+        end if;
 
-      if door_timer_load = '1' then
-        reg_door_timer <= DOOR_OPEN_TIME;
-      elsif door_timer_enable = '1' and reg_door_timer > 0 then
-        reg_door_timer <= reg_door_timer - 1;
+        if door_timer_load = '1' then
+          reg_door_timer <= DOOR_OPEN_TIME;
+        elsif door_timer_enable = '1' and reg_door_timer > 0 then
+          reg_door_timer <= reg_door_timer - 1;
+        end if;
       end if;
-      
-
     end if;
   
   end process;

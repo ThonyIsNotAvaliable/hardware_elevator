@@ -48,6 +48,7 @@ architecture structural of elevator_controller is
     signal inv_local_sig, inv_global_sig : std_logic;
 
     signal floor_sig : unsigned(5 downto 0);
+    signal direction_sig : direction_t;
   
 begin
 
@@ -56,6 +57,7 @@ begin
 
   current_floor <= floor_sig;
   serviced_floor <= floor_sig;
+  current_direction <= direction_sig;
 
   pc: entity work.elevator_control_unit
   port map(
@@ -66,6 +68,7 @@ begin
     request_above => request_above,
     request_below => request_below,
     door_timer_done => door_timer_done,
+    current_direction => direction_sig,
     local_request_valid => local_request_valid,
     global_request_valid => assigned_request_valid,
     local_request_valid_floor => local_request_valid_floor,
@@ -105,7 +108,7 @@ begin
     direction_load => direction_load,
     next_direction => next_direction,
     current_floor => floor_sig,
-    current_direction => current_direction,
+    current_direction => direction_sig,
     request_at_current => request_at_current,
     request_above => request_above,
     request_below => request_below,
