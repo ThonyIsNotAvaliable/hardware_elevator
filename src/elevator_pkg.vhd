@@ -27,7 +27,13 @@ package elevator_pkg is
     OUT_OF_SERVICE
 );
 
+  type scheduler_state_t is (
+    EVALUATE,
+    DISPATCH
+  );
+
   type age_t is array (natural range <>) of unsigned(0 to 31);
+  
   type owner_t is array (natural range <>) of unsigned(0 to 1);
 
 subtype request_vector_t is std_logic_vector(NUM_FLOORS - 1 downto 0);
