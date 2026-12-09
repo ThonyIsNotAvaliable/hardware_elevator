@@ -31,3 +31,72 @@ entity global_scheduler is
     assign_direction: out direction_t
   );
 end entity;
+
+architecture structural of global_scheduler is
+  signal has_pending_call, any_elevator_available, starvation_alert : std_logic;
+  signal best_elevator : unsigned(1 downto 0);
+
+  signal capture_calls, clear_serviced, age_increment, commit_dispatch : std_logic;
+
+  signal sig_e0_done, sig_e1_done, sig_e2_done : std_logic;
+  
+begin
+  sig_e0_done <= '1' when e0_state = DOOR_OPENING else '0';
+  sig_e1_done <= '1' when e1_state = DOOR_OPENING else '0';
+  sig_e2_done <= '1' when e2_state = DOOR_OPENING else '0';
+
+  po : entity work.scheduler_datapath 
+  port map(
+      clk => clk,
+      rst => rst,
+      hall_call_up => hall_call_up,
+      hall_call_down => hall_call_down,
+      e0_floor => e0_floor,
+      e1_floor => e1_floor,
+      e2_floor => e2_floor,
+      e0_direction => e0_direction,
+      e1_direction => e1_direction,
+      e2_direction => e2_direction,
+      e0_state => e0_state,
+      e1_state => e1_state,
+      e2_state => e2_state,
+      e0_pending_requests => e0_pending,
+      e1_pending_requests => e1_pending,
+      e2_pending_requests => e2_pending,
+      e0_service_done => sig_e0_done,
+      e1_service_done => sig_e1_done,
+      e2_service_done => sig_e2_done,
+      e0_serviced_floor => e0_floor,
+      e1_serviced_floor => e1_floor,
+      e2_serviced_floor => e2_floor,
+      capture_calls => capture_calls,
+      clear_serviced => clear_serviced,
+      age_increment => age_increment,
+      commit_dispatch => commit_dispatch,
+      has_pending_call => has_pending_call,
+      any_elevator_available => any_elevator_available,
+      starvation_alert  => starvation_alert,
+      best_elevator => best_elevator,
+      cand_floor => assign_floor,
+      cand_dir => assign_direction
+  );
+
+  pc : entity work.scheduler_control_unit 
+  port map (
+    clk => clk,
+    rst => rst,
+    has_pending_call => has_pending_call,
+    any_elevator_available => any_elevator_available,
+    starvation_alert => starvation_alert,
+    best_elevator => best_elevator,
+    capture_calls   => capture_calls,
+    clear_serviced  => clear_serviced,
+    age_increment   => age_increment,
+    commit_dispatch => commit_dispatch,
+    e0_assigned_valid => e0_assign_valid,
+    e1_assigned_valid => e1_assign_valid,
+    e2_assigned_valid => e2_assign_valid
+  );
+
+  
+end architecture;
