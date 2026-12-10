@@ -32,7 +32,7 @@ package elevator_pkg is
     DISPATCH
   );
 
-  type age_t is array (natural range <>) of unsigned(0 to 31);
+  type age_t is array (natural range <>) of unsigned(4 downto 0);
   
   type owner_t is array (natural range <>) of unsigned(0 to 1);
 
