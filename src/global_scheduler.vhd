@@ -33,7 +33,7 @@ entity global_scheduler is
 end entity;
 
 architecture structural of global_scheduler is
-  signal has_pending_call, any_elevator_available, starvation_alert : std_logic;
+  signal has_pending_call, any_elevator_available : std_logic;
   signal best_elevator : unsigned(1 downto 0);
 
   signal capture_calls, clear_serviced, age_increment, commit_dispatch : std_logic;
@@ -75,7 +75,7 @@ begin
       commit_dispatch => commit_dispatch,
       has_pending_call => has_pending_call,
       any_elevator_available => any_elevator_available,
-      starvation_alert  => starvation_alert,
+      starvation_alert  => open,
       best_elevator => best_elevator,
       cand_floor => assign_floor,
       cand_dir => assign_direction
@@ -87,7 +87,6 @@ begin
     rst => rst,
     has_pending_call => has_pending_call,
     any_elevator_available => any_elevator_available,
-    starvation_alert => starvation_alert,
     best_elevator => best_elevator,
     capture_calls   => capture_calls,
     clear_serviced  => clear_serviced,

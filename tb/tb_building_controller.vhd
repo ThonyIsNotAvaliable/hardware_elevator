@@ -12,7 +12,8 @@ architecture sim of tb_building_controller is
   constant CLK_PERIOD : time := 5 ns;
   constant ZEROS : request_vector_t := (others => '0');
 
-  signal clk, rst : std_logic := '0';
+  signal clk : std_logic := '0'; 
+  signal rst : std_logic := '1';
 
   signal hall_call_up   : std_logic_vector(32 downto 0) := (others => '0');
   signal hall_call_down : std_logic_vector(32 downto 0) := (others => '0');
@@ -200,7 +201,7 @@ begin
       for i in 1 to 10 loop
         wait until rising_edge(clk);
         wait for 1 ns;
-        assert e0_current_floor = to_unsigned(i, 6);
+        assert e0_current_floor = to_unsigned(i, 6)
           report "Erro no Cenario 2: Elevador 0 não está seguindo a sequência correta de andares"
           severity error;
       end loop;
@@ -246,19 +247,30 @@ begin
       wait for 2 * CLK_PERIOD;
       wait until rising_edge(clk);
       rst <= '0';
-      wait for CLK_PERIOD * 2;
-
+      wait until rising_edge(clk);
+      wait for 1 ns;
       
       -- Injeta pedidos locais para os andares 5, 12 e 20 em E0
       e0_local_request_floor <= to_unsigned(5, 6);
       e0_local_request_valid <= '1';
       wait until rising_edge(clk);
       wait for 1 ns;
+      e0_local_request_valid <= '0';
 
+      wait until rising_edge(clk);
+      wait for 1 ns;
+
+      e0_local_request_valid <= '1';
       e0_local_request_floor <= to_unsigned(12, 6);
       wait until rising_edge(clk);
       wait for 1 ns;
 
+      e0_local_request_valid <= '0';
+      
+      wait until rising_edge(clk);
+      wait for 1 ns;
+
+      e0_local_request_valid <= '1';
       e0_local_request_floor <= to_unsigned(20, 6);
       wait until rising_edge(clk);
       wait for 1 ns;
@@ -761,7 +773,7 @@ begin
 
       report "Cenario 9 concluido com sucesso" severity note;
 
-      report "Testando Cenario 9" severity note;
+      report "Testando Cenario 10" severity note;
 
       rst <= '1';
       wait for 2 * CLK_PERIOD;
@@ -817,11 +829,13 @@ begin
         report "Erro Cenario 10: Elevador 0 nao atendeu corretamente o andar 32" severity error;
 
       -- Testa extremo inferior válido: retorno ao andar 0 via chamada de subida no andar 0
-      hall_call_up(0) <= '1';
-      wait until rising_edge(clk);
       wait until rising_edge(clk);
       wait for 1 ns;
-      hall_call_up(0) <= '0';
+      e0_local_request_floor <= to_unsigned(0, 6);
+      e0_local_request_valid <= '1';
+      wait until rising_edge(clk);
+      wait for 1 ns;
+      e0_local_request_valid <= '0';
 
       v_served_b := false;
       v_cycles   := 0;
@@ -837,9 +851,9 @@ begin
           v_served_b := true;
         end if;
       end loop;
-      assert v_served_b and e0_current_floor = to_unsigned(0, 6)
+      assert v_served_b and e0_current_floor = to_unsigned(0, 6) and e0_current_direction = DIR_IDLE
         report "Erro Cenario 10: Elevador 0 nao retornou e atendeu corretamente o andar 0" severity error;
-
+      
       report "Cenario 10 concluido com sucesso" severity note;
 
       report "Testando Cenario 11" severity note;

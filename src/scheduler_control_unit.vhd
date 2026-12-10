@@ -13,7 +13,6 @@ entity scheduler_control_unit is
     -- Sinais de status vindos da PO (scheduler_datapath):
     has_pending_call : in std_logic;
     any_elevator_available : in std_logic;
-    starvation_alert : in std_logic;
     best_elevator : in unsigned(1 downto 0); --  00=E0 01=E1 10=E2
     -- Sinais de controle enviados para a PO:
     capture_calls          : out std_logic;

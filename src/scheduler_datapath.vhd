@@ -56,12 +56,12 @@ end entity;
 
 architecture behavioral of scheduler_datapath is 
   constant STARVATION_LIMIT : unsigned(4 downto 0) := to_unsigned(24, 5);
-  constant MAX_COST : unsigned(8 downto 0) := (others => '1');
+  constant MAX_COST : unsigned(7 downto 0) := (others => '1');
 
-  signal reg_pending_up, reg_pending_down, reg_assigned_up, reg_assigned_down : request_vector_t;
+  signal reg_pending_up, reg_pending_down, reg_assigned_up, reg_assigned_down : request_vector_t := (others => '0');
   signal owner_up, owner_down : owner_t(32 downto 0);
   
-  signal age_up, age_down : age_t;
+  signal age_up, age_down : age_t(32 downto 0);
 
   signal sig_cand_dir : direction_t;
   signal sig_cand_floor: unsigned(5 downto 0);
@@ -272,17 +272,15 @@ begin
   end process;
 
   process(
-    sig_cand_floor, sig_cand_dir, sig_starvation,
+    sig_cand_floor, sig_cand_dir,
     e0_floor, e1_floor, e2_floor,
     e0_direction, e1_direction, e2_direction,
-    e0_state, e1_state, e2_state,
-    e0_pending_requests, e1_pending_requests, e2_pending_requests
+    e0_state, e1_state, e2_state
   )
     variable v_dist0, v_dist1, v_dist2 : unsigned(5 downto 0);
-    variable v_load0, v_load1, v_load2 : integer range 0 to 33;
-    variable v_pen0, v_pen1, v_pen2 : unsigned(8 downto 0);
-    variable v_cost0, v_cost1, v_cost2 : unsigned(8 downto 0);
-    variable v_min_cost : unsigned(8 downto 0);
+    variable v_class0, v_class1, v_class2 : unsigned(1 downto 0);
+    variable v_cost0, v_cost1, v_cost2 : unsigned(7 downto 0);
+    variable v_min_cost : unsigned(7 downto 0);
     variable v_winner : unsigned(1 downto 0);
     variable v_avail0, v_avail1, v_avail2 : std_logic;
   begin
@@ -327,61 +325,60 @@ begin
       v_dist2 := sig_cand_floor - e2_floor;
     end if;
 
-    -- Contagem dos destinos pendentes de cada elevador
-    v_load0 := 0;
-    v_load1 := 0;
-    v_load2 := 0;
-    for i in 0 to 32 loop
-      if e0_pending_requests(i) = '1' then v_load0 := v_load0 + 1; end if;
-      if e1_pending_requests(i) = '1' then v_load1 := v_load1 + 1; end if;
-      if e2_pending_requests(i) = '1' then v_load2 := v_load2 + 1; end if;
-    end loop;
-
-    -- Aplicando penalidade de direção oposta
-    if sig_starvation = '1' or e0_state = IDLE or e0_direction = DIR_IDLE or
-       (sig_cand_dir = DIR_UP and e0_direction = DIR_UP and e0_floor <= sig_cand_floor) or
-       (sig_cand_dir = DIR_DOWN and e0_direction = DIR_DOWN and e0_floor >= sig_cand_floor) then
-      v_pen0 := to_unsigned(0, 9);
+    
+    -- Classificação de prioridade:
+    -- 00 = parado no mesmo andar
+    -- 01 = mesmo movimento da chamada
+    -- 10 = outros casos
+    if e0_floor = sig_cand_floor and
+       (e0_state = IDLE or e0_state = DOOR_OPENING or e0_state = DOOR_OPEN or e0_state = DOOR_CLOSING) then
+      v_class0 := "00";
+    elsif (sig_cand_dir = DIR_UP and e0_direction = DIR_UP and e0_floor <= sig_cand_floor) or
+          (sig_cand_dir = DIR_DOWN and e0_direction = DIR_DOWN and e0_floor >= sig_cand_floor) then
+      v_class0 := "01";
     else
-      v_pen0 := to_unsigned(32, 9);
+      v_class0 := "10";
     end if;
 
-    if sig_starvation = '1' or e1_state = IDLE or e1_direction = DIR_IDLE or
-       (sig_cand_dir = DIR_UP and e1_direction = DIR_UP and e1_floor <= sig_cand_floor) or
-       (sig_cand_dir = DIR_DOWN and e1_direction = DIR_DOWN and e1_floor >= sig_cand_floor) then
-      v_pen1 := to_unsigned(0, 9);
+    if e1_floor = sig_cand_floor and
+       (e1_state = IDLE or e1_state = DOOR_OPENING or e1_state = DOOR_OPEN or e1_state = DOOR_CLOSING) then
+      v_class1 := "00";
+    elsif (sig_cand_dir = DIR_UP and e1_direction = DIR_UP and e1_floor <= sig_cand_floor) or
+          (sig_cand_dir = DIR_DOWN and e1_direction = DIR_DOWN and e1_floor >= sig_cand_floor) then
+      v_class1 := "01";
     else
-      v_pen1 := to_unsigned(32, 9);
+      v_class1 := "10";
     end if;
 
-    if sig_starvation = '1' or e2_state = IDLE or e2_direction = DIR_IDLE or
-       (sig_cand_dir = DIR_UP and e2_direction = DIR_UP and e2_floor <= sig_cand_floor) or
-       (sig_cand_dir = DIR_DOWN and e2_direction = DIR_DOWN and e2_floor >= sig_cand_floor) then
-      v_pen2 := to_unsigned(0, 9);
+    if e2_floor = sig_cand_floor and
+       (e2_state = IDLE or e2_state = DOOR_OPENING or e2_state = DOOR_OPEN or e2_state = DOOR_CLOSING) then
+      v_class2 := "00";
+    elsif (sig_cand_dir = DIR_UP and e2_direction = DIR_UP and e2_floor <= sig_cand_floor) or
+          (sig_cand_dir = DIR_DOWN and e2_direction = DIR_DOWN and e2_floor >= sig_cand_floor) then
+      v_class2 := "01";
     else
-      v_pen2 := to_unsigned(32, 9);
+      v_class2 := "10";
     end if;
 
-
-    -- Calculo de custo
+    -- Cálculo de custo
     if v_avail0 = '1' then
-      v_cost0 := shift_left(resize(v_dist0, 9), 1) + v_pen0 + shift_left(to_unsigned(v_load0, 9), 2);
+      v_cost0 := v_class0 & v_dist0;
     else
       v_cost0 := MAX_COST;
     end if;
 
     if v_avail1 = '1' then
-      v_cost1 := shift_left(resize(v_dist1, 9), 1) + v_pen1 + shift_left(to_unsigned(v_load1, 9), 2);
+      v_cost1 := v_class1 & v_dist1;
     else
       v_cost1 := MAX_COST;
     end if;
 
     if v_avail2 = '1' then
-      v_cost2 := shift_left(resize(v_dist2, 9), 1) + v_pen2 + shift_left(to_unsigned(v_load2, 9), 2);
+      v_cost2 := v_class2 & v_dist2;
     else
       v_cost2 := MAX_COST;
     end if;
-
+    
     -- Desempate onde o e0 tem prioridade sobre e1 e este sobre o e2
     v_min_cost := v_cost0;
     v_winner   := "00";

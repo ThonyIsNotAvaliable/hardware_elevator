@@ -43,12 +43,22 @@ end entity;
 
 
 architecture behavioral of elevator_datapath is
-signal reg_floor: floor_t := 0;
-signal reg_direction: direction_t;
-signal reg_requests: request_vector_t := (others => '0');
-signal reg_door_timer: integer range 0 to DOOR_OPEN_TIME;
+  signal reg_floor: floor_t := 0;
+  signal reg_direction: direction_t;
+  signal reg_local_req: request_vector_t := (others => '0');
+  signal reg_ext_up: request_vector_t := (others => '0');
+  signal reg_ext_down: request_vector_t := (others => '0');
+  signal reg_door_timer: integer range 0 to DOOR_OPEN_TIME;
 
+  signal sig_all_requests: request_vector_t; 
+  signal sig_req_above, sig_req_below: std_logic;
+  
 begin
+
+  request_above <= sig_req_above;
+  request_below <= sig_req_below;
+
+  
   process(clk) is
   begin
     
@@ -56,7 +66,9 @@ begin
       if rst = '1' then
         reg_floor <= 0;
         reg_direction <= DIR_IDLE;
-        reg_requests <= (others => '0');
+        reg_local_req <= (others => '0');
+        reg_ext_up <= (others => '0');
+        reg_ext_down <= (others => '0');
         reg_door_timer <= 0;
       else  
         if move_up = '1' and reg_floor < 32  then
@@ -70,15 +82,34 @@ begin
         end if;
 
         if load_local_request = '1' and local_request_floor <= 32 then
-          reg_requests(to_integer(local_request_floor)) <= '1';
+          reg_local_req(to_integer(local_request_floor)) <= '1';
         end if;
 
         if load_global_request = '1' and global_request_floor <= 32 then
-          reg_requests(to_integer(global_request_floor)) <= '1';
+          if global_request_dir = DIR_UP then
+            reg_ext_up(to_integer(global_request_floor)) <= '1';
+          elsif global_request_dir = DIR_DOWN then
+            reg_ext_down(to_integer(global_request_floor)) <= '1';
+          end if;
         end if;
             
         if clear_current_request = '1' then
-          reg_requests(reg_floor) <= '0';
+          reg_local_req(reg_floor) <= '0';
+
+          if reg_direction = DIR_UP then
+            reg_ext_up(reg_floor) <= '0';
+            if sig_req_above = '0' then
+              reg_ext_down(reg_floor) <= '0';
+            end if;
+          elsif reg_direction = DIR_DOWN then
+            reg_ext_down(reg_floor) <= '0';
+            if sig_req_below = '0' then
+              reg_ext_up(reg_floor) <= '0';
+            end if;
+          else
+            reg_ext_up(reg_floor)   <= '0';
+            reg_ext_down(reg_floor) <= '0';
+          end if;
         end if;
 
         if door_timer_load = '1' then
@@ -94,25 +125,27 @@ begin
 
   --Combinacional
 
+  sig_all_requests <= reg_local_req or reg_ext_up or reg_ext_down;
+
   current_floor <= to_unsigned(reg_floor, 6);
   current_direction <= reg_direction;
-  pending_requests <= reg_requests;
+  pending_requests <= sig_all_requests;
 
   invalid_local_request <= '1' when (local_request_valid = '1' and local_request_floor > 32) else '0';
   invalid_global_request <= '1' when (global_request_valid = '1' and global_request_floor > 32) else '0';
 
   door_timer_done <= '1' when reg_door_timer = 0 else '0';
 
-  request_at_current <= reg_requests(reg_floor);
+  --request_at_current <= reg_requests(reg_floor);
 
-  process(reg_requests, reg_floor) is
+  process(sig_all_requests, reg_floor) is
     variable tmp_above, tmp_below : std_logic;
   begin
     tmp_above := '0';
     tmp_below := '0';
 
     for i in 0 to NUM_FLOORS - 1 loop
-      if reg_requests(i) = '1' then
+      if sig_all_requests(i) = '1' then
         if i > reg_floor then
           tmp_above := '1';
         elsif i < reg_floor then
@@ -120,8 +153,30 @@ begin
         end if;
       end if;
     end loop;
-      request_above <= tmp_above;
-      request_below <= tmp_below;
+      sig_req_above <= tmp_above;
+      sig_req_below <= tmp_below;
+  end process;
+
+
+  --Aqui ocorre a decisão da parada no andar respeitando o sentido do elevador
+
+  process(reg_floor, reg_direction, reg_local_req, reg_ext_up, reg_ext_down, sig_req_above, sig_req_below)
+  begin
+    if reg_local_req(reg_floor) = '1' then
+      request_at_current <= '1';
+    elsif reg_direction = DIR_UP and (reg_ext_up(reg_floor) = '1' or 
+          (reg_ext_down(reg_floor) = '1' and sig_req_above = '0')) then
+      request_at_current <= '1';
+    elsif reg_direction = DIR_DOWN and (reg_ext_down(reg_floor) = '1' or
+          (reg_ext_up(reg_floor) = '1' and sig_req_below = '0')) then
+      request_at_current <= '1';
+    elsif reg_direction = DIR_IDLE and (reg_ext_up(reg_floor) = '1' or
+          reg_ext_down(reg_floor) = '1') then
+      request_at_current <= '1';
+    else
+      request_at_current <= '0';
+    end if;
+
   end process;
   
   

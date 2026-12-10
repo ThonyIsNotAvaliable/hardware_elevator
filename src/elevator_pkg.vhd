@@ -34,7 +34,7 @@ package elevator_pkg is
 
   type age_t is array (natural range <>) of unsigned(4 downto 0);
   
-  type owner_t is array (natural range <>) of unsigned(0 to 1);
+  type owner_t is array (natural range <>) of unsigned(1 downto 0);
 
 subtype request_vector_t is std_logic_vector(NUM_FLOORS - 1 downto 0);
 end package;
