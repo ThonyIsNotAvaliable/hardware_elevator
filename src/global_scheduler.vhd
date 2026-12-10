@@ -24,6 +24,12 @@ entity global_scheduler is
     e0_pending : in request_vector_t;
     e1_pending : in request_vector_t;
     e2_pending : in request_vector_t;
+    e0_served_up : in std_logic;
+    e0_served_down : in std_logic;
+    e1_served_up : in std_logic;
+    e1_served_down : in std_logic;
+    e2_served_up : in std_logic;
+    e2_served_down : in std_logic;
     e0_assign_valid : out std_logic;
     e1_assign_valid : out std_logic;
     e2_assign_valid : out std_logic;
@@ -37,14 +43,8 @@ architecture structural of global_scheduler is
   signal best_elevator : unsigned(1 downto 0);
 
   signal capture_calls, clear_serviced, age_increment, commit_dispatch : std_logic;
-
-  signal sig_e0_done, sig_e1_done, sig_e2_done : std_logic;
   
 begin
-  sig_e0_done <= '1' when e0_state = DOOR_OPENING else '0';
-  sig_e1_done <= '1' when e1_state = DOOR_OPENING else '0';
-  sig_e2_done <= '1' when e2_state = DOOR_OPENING else '0';
-
   po : entity work.scheduler_datapath 
   port map(
       clk => clk,
@@ -63,9 +63,12 @@ begin
       e0_pending_requests => e0_pending,
       e1_pending_requests => e1_pending,
       e2_pending_requests => e2_pending,
-      e0_service_done => sig_e0_done,
-      e1_service_done => sig_e1_done,
-      e2_service_done => sig_e2_done,
+      e0_served_up => e0_served_up,
+      e0_served_down => e0_served_down,
+      e1_served_up => e1_served_up,
+      e1_served_down => e1_served_down,
+      e2_served_up => e2_served_up,
+      e2_served_down => e2_served_down,
       e0_serviced_floor => e0_floor,
       e1_serviced_floor => e1_floor,
       e2_serviced_floor => e2_floor,

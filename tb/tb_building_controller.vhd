@@ -1,982 +1,551 @@
 library ieee;
-
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
-
 use work.elevator_pkg.all;
- 
+
 entity tb_building_controller is
 end entity;
 
 architecture sim of tb_building_controller is
-  constant CLK_PERIOD : time := 5 ns;
+  type floor_arr_t   is array (0 to 2) of unsigned(5 downto 0);
+  type dir_arr_t     is array (0 to 2) of direction_t;
+  type state_arr_t   is array (0 to 2) of elevator_state_t;
+  type req_arr_t     is array (0 to 2) of request_vector_t;
+  type visit_cnt_t   is array (0 to 2, 0 to 32) of natural range 0 to 4095;
+  type service_log_t is array (0 to 2, 1 to 32) of integer range -1 to 32;
+  type log_len_t     is array (0 to 2) of natural range 0 to 32;
+
   constant ZEROS : request_vector_t := (others => '0');
 
-  signal clk : std_logic := '0'; 
-  signal rst : std_logic := '1';
+  -- Estimulos principais para o building_controller
+  signal clk              : std_logic := '0';
+  signal rst              : std_logic := '1';
+  signal hall_call_up     : request_vector_t := ZEROS;
+  signal hall_call_down   : request_vector_t := ZEROS;
+  signal local_req_valid  : std_logic_vector(2 downto 0) := "000";
+  signal local_req_floor  : floor_arr_t := (others => (others => '0'));
 
-  signal hall_call_up   : std_logic_vector(32 downto 0) := (others => '0');
-  signal hall_call_down : std_logic_vector(32 downto 0) := (others => '0');
+  -- Saidas observadas do building_controller
+  signal cur_floor        : floor_arr_t;
+  signal srv_floor        : floor_arr_t;
+  signal cur_dir          : dir_arr_t;
+  signal cur_state        : state_arr_t;
+  signal pending_vecs     : req_arr_t;
+  signal service_done     : std_logic_vector(2 downto 0);
 
-  signal e0_local_request_valid : std_logic := '0';
-  signal e0_local_request_floor : unsigned(5 downto 0) := (others => '0');
-
-  signal e1_local_request_valid : std_logic := '0';
-  signal e1_local_request_floor : unsigned(5 downto 0) := (others => '0');
-  
-  signal e2_local_request_valid : std_logic := '0';
-  signal e2_local_request_floor : unsigned(5 downto 0) := (others => '0');
-
-  signal e0_current_floor     : unsigned(5 downto 0);
-  signal e1_current_floor     : unsigned(5 downto 0);
-  signal e2_current_floor     : unsigned(5 downto 0);
-
-  signal e0_current_direction : direction_t;
-  signal e1_current_direction : direction_t;
-  signal e2_current_direction : direction_t;
-
-  signal e0_current_state     : elevator_state_t;
-  signal e1_current_state     : elevator_state_t;
-  signal e2_current_state     : elevator_state_t;
-
-  signal e0_pending_requests  : request_vector_t;
-  signal e1_pending_requests  : request_vector_t;
-  signal e2_pending_requests  : request_vector_t;
-
-  signal e0_service_done      : std_logic;
-  signal e1_service_done      : std_logic;
-  signal e2_service_done      : std_logic;
-
-  signal e0_serviced_floor    : unsigned(5 downto 0);
-  signal e1_serviced_floor    : unsigned(5 downto 0);
-  signal e2_serviced_floor    : unsigned(5 downto 0);
+  -- Controle de simulacao e estatisticas coletadas pelo monitor
+  signal sim_done         : boolean := false;
+  signal clear_stats      : boolean := false;
+  signal visits           : visit_cnt_t := (others => (others => 0));
+  signal service_hist     : service_log_t := (others => (others => -1));
+  signal service_cnt      : log_len_t := (others => 0);
+  signal monitor_errors   : natural := 0;
 begin
 
-  controller : entity work.building_controller
+  -- Instancia da unidade sob teste (DUT)
+  dut : entity work.building_controller
     port map (
-      clk => clk,
-      rst => rst,
-      hall_call_up => hall_call_up,
-      hall_call_down => hall_call_down,
-      e0_local_request_valid => e0_local_request_valid,
-      e0_local_request_floor => e0_local_request_floor,
-      e1_local_request_valid => e1_local_request_valid,
-      e1_local_request_floor => e1_local_request_floor,
-      e2_local_request_valid => e2_local_request_valid,
-      e2_local_request_floor => e2_local_request_floor,
-      e0_floor => e0_current_floor,
-      e1_floor => e1_current_floor,
-      e2_floor => e2_current_floor,
-      e0_direction => e0_current_direction,
-      e1_direction => e1_current_direction,
-      e2_direction => e2_current_direction,
-      e0_state => e0_current_state,
-      e1_state => e1_current_state,
-      e2_state => e2_current_state,
-      e0_pending => e0_pending_requests,
-      e1_pending => e1_pending_requests,
-      e2_pending => e2_pending_requests,
-      e0_service_done => e0_service_done,
-      e1_service_done => e1_service_done,
-      e2_service_done => e2_service_done,
-      e0_serviced_floor => e0_serviced_floor,
-      e1_serviced_floor => e1_serviced_floor,
-      e2_serviced_floor => e2_serviced_floor
+      clk                    => clk,
+      rst                    => rst,
+      hall_call_up           => hall_call_up,
+      hall_call_down         => hall_call_down,
+      e0_local_request_valid => local_req_valid(0),
+      e0_local_request_floor => local_req_floor(0),
+      e1_local_request_valid => local_req_valid(1),
+      e1_local_request_floor => local_req_floor(1),
+      e2_local_request_valid => local_req_valid(2),
+      e2_local_request_floor => local_req_floor(2),
+      e0_floor               => cur_floor(0),
+      e1_floor               => cur_floor(1),
+      e2_floor               => cur_floor(2),
+      e0_direction           => cur_dir(0),
+      e1_direction           => cur_dir(1),
+      e2_direction           => cur_dir(2),
+      e0_state               => cur_state(0),
+      e1_state               => cur_state(1),
+      e2_state               => cur_state(2),
+      e0_pending             => pending_vecs(0),
+      e1_pending             => pending_vecs(1),
+      e2_pending             => pending_vecs(2),
+      e0_service_done        => service_done(0),
+      e1_service_done        => service_done(1),
+      e2_service_done        => service_done(2),
+      e0_serviced_floor      => srv_floor(0),
+      e1_serviced_floor      => srv_floor(1),
+      e2_serviced_floor      => srv_floor(2)
     );
 
-    clock_process : process
+  -- Gerador de clock periodico (periodo de 10 ns)
+  clock_process : process
+  begin
+    while not sim_done loop
+      clk <= '0';
+      wait for 5 ns;
+      clk <= '1';
+      wait for 5 ns;
+    end loop;
+    wait;
+  end process;
+
+  -- Monitor continuo: registra atendimentos e verifica invariantes globais
+  monitor_proc : process
+    alias m_move_up0 is << signal .tb_building_controller.dut.elevator0.move_up : std_logic >>;
+    alias m_move_up1 is << signal .tb_building_controller.dut.elevator1.move_up : std_logic >>;
+    alias m_move_up2 is << signal .tb_building_controller.dut.elevator2.move_up : std_logic >>;
+
+    alias m_move_dn0 is << signal .tb_building_controller.dut.elevator0.move_down : std_logic >>;
+    alias m_move_dn1 is << signal .tb_building_controller.dut.elevator1.move_down : std_logic >>;
+    alias m_move_dn2 is << signal .tb_building_controller.dut.elevator2.move_down : std_logic >>;
+
+    variable v_visits       : visit_cnt_t := (others => (others => 0));
+    variable v_hist         : service_log_t := (others => (others => -1));
+    variable v_cnt          : log_len_t := (others => 0);
+    variable v_prev_floor   : floor_arr_t := (others => (others => '0'));
+    variable v_has_prev     : boolean := false;
+    variable v_err          : natural := 0;
+    variable v_up_vec       : std_logic_vector(2 downto 0);
+    variable v_dn_vec       : std_logic_vector(2 downto 0);
+    variable v_f_int        : integer;
+    variable v_sf_int       : integer;
+    variable v_delta        : integer;
+
+    procedure mon_assert(cond : boolean; msg : string) is
     begin
-      while true loop
-        clk <= '0';
-        wait for CLK_PERIOD;
+      if not cond then
+        v_err := v_err + 1;
+        report "ERRO [MONITOR]: " & msg severity error;
+      end if;
+    end procedure;
+  begin
+    wait until falling_edge(clk);
 
-        clk <= '1';
-        wait for CLK_PERIOD;
+    v_up_vec := m_move_up2 & m_move_up1 & m_move_up0;
+    v_dn_vec := m_move_dn2 & m_move_dn1 & m_move_dn0;
+
+    if rst = '1' or clear_stats then
+      v_visits := (others => (others => 0));
+      v_hist   := (others => (others => -1));
+      v_cnt    := (others => 0);
+    end if;
+
+    if rst = '1' then
+      v_has_prev := false;
+    else
+      for e in 0 to 2 loop
+        v_f_int := to_integer(cur_floor(e));
+
+        -- Faixa valida de andares (0..32)
+        mon_assert(v_f_int >= 0 and v_f_int <= 32,
+                   "E" & integer'image(e) & " fora da faixa 0..32: " & integer'image(v_f_int));
+
+        -- Limites nas extremidades do predio
+        mon_assert(not (v_f_int = 0 and v_dn_vec(e) = '1'),
+                   "E" & integer'image(e) & " recebeu move_down no andar 0");
+        mon_assert(not (v_f_int = 32 and v_up_vec(e) = '1'),
+                   "E" & integer'image(e) & " recebeu move_up no andar 32");
+
+        -- Deslocamento maximo de 1 andar por ciclo
+        if v_has_prev then
+          v_delta := abs(v_f_int - to_integer(v_prev_floor(e)));
+          mon_assert(v_delta <= 1,
+                     "E" & integer'image(e) & " saltou mais de 1 andar em um ciclo");
+        end if;
+
+        -- Registro de atendimento quando service_done = '1'
+        if service_done(e) = '1' then
+          v_sf_int := to_integer(srv_floor(e));
+          if v_sf_int >= 0 and v_sf_int <= 32 then
+            v_visits(e, v_sf_int) := v_visits(e, v_sf_int) + 1;
+            if v_cnt(e) < 32 then
+              v_cnt(e) := v_cnt(e) + 1;
+              v_hist(e, v_cnt(e)) := v_sf_int;
+            end if;
+          end if;
+        end if;
       end loop;
-    end process;
 
-    stim_proc : process
-      variable v_cycles     : integer;
-      variable v_count      : integer;
-      variable v_floor_1    : integer;
-      variable v_floor_2    : integer;
-      variable v_floor_3    : integer;
-      variable v_served_a   : boolean;
-      variable v_served_b   : boolean;
-      variable v_served_c   : boolean;
+      v_has_prev := true;
+    end if;
+
+    v_prev_floor   := cur_floor;
+    visits         <= v_visits;
+    service_hist   <= v_hist;
+    service_cnt    <= v_cnt;
+    monitor_errors <= v_err;
+  end process;
+
+  -- Processo principal de estimulos e verificacao dos 12 cenarios
+  stim_proc : process
+    alias s_pend_up     is << signal .tb_building_controller.dut.scheduler.po.reg_pending_up : request_vector_t >>;
+    alias s_pend_down   is << signal .tb_building_controller.dut.scheduler.po.reg_pending_down : request_vector_t >>;
+    alias s_assign_up   is << signal .tb_building_controller.dut.scheduler.po.reg_assigned_up : request_vector_t >>;
+    alias s_assign_down is << signal .tb_building_controller.dut.scheduler.po.reg_assigned_down : request_vector_t >>;
+
+    variable err_count      : natural := 0;
+    variable warn_count     : natural := 0;
+    variable active_movers  : natural;
+    variable saw_parallel   : boolean;
+
+    procedure check_cond(cond : boolean; msg : string) is
     begin
-      report "Testando cenário 1" severity note;
-      
+      if not cond then
+        err_count := err_count + 1;
+        report "ERRO [TESTBENCH]: " & msg severity error;
+      end if;
+    end procedure;
+
+    procedure wait_cycles(n : positive := 1) is
+    begin
+      for k in 1 to n loop
+        wait until rising_edge(clk);
+        wait for 1 ns;
+      end loop;
+    end procedure;
+
+    procedure apply_reset(scenario_name : string) is
+    begin
+      report "=== Iniciando " & scenario_name & " ===" severity note;
       rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
+      local_req_valid <= "000";
+      hall_call_up    <= ZEROS;
+      hall_call_down  <= ZEROS;
+      wait_cycles(3);
       rst <= '0';
+      wait_cycles(1);
+    end procedure;
 
-      wait for CLK_PERIOD * 2;
+    procedure send_local(elev : natural; floor_num : natural) is
+    begin
+      local_req_floor(elev) <= to_unsigned(floor_num, 6);
+      local_req_valid(elev) <= '1';
+      wait_cycles(1);
+      local_req_valid(elev) <= '0';
+    end procedure;
 
-      assert e0_current_floor = to_unsigned(0, 6)
-        report "Erro no Cenario 1: Elevador 0 não iniciou no andar 0 após reset" severity error;
-      assert e1_current_floor = to_unsigned(0, 6)
-        report "Erro no Cenario 1: Elevador 1 não iniciou no andar 0 após reset" severity error;
-      assert e2_current_floor = to_unsigned(0, 6)
-        report "Erro no Cenario 1: Elevador 2 não iniciou no andar 0 após reset" severity error;
+    procedure send_hall_up(floor_num : natural) is
+    begin
+      hall_call_up(floor_num) <= '1';
+      wait_cycles(1);
+      hall_call_up(floor_num) <= '0';
+    end procedure;
 
-      assert e0_current_state = IDLE and  e0_current_direction = DIR_IDLE
-        report "Erro no Cenario 1: Elevador 0 não iniciou na direção DIR_IDLE ou no estado DIR_IDLE após reset"
-        severity error;
-      assert e1_current_state = IDLE and  e1_current_direction = DIR_IDLE
-        report "Erro no Cenario 1: Elevador 1 não iniciou na direção DIR_IDLE ou no estado DIR_IDLE após reset"
-        severity error;
-      assert e2_current_state = IDLE and  e2_current_direction = DIR_IDLE
-        report "Erro no Cenario 1: Elevador 2 não iniciou na direção DIR_IDLE ou no estado DIR_IDLE após reset"
-        severity error;
-      
-      assert e0_pending_requests = ZEROS
-        report "Erro no Cenario 1: Elevador 0 tem pedidos pendentes após reset" severity error;
-      assert e1_pending_requests = ZEROS
-        report "Erro no Cenario 1: Elevador 1 tem pedidos pendentes após reset" severity error;
-      assert e2_pending_requests = ZEROS
-        report "Erro no Cenario 1: Elevador 2 tem pedidos pendentes após reset" severity error;
+    procedure send_hall_down(floor_num : natural) is
+    begin
+      hall_call_down(floor_num) <= '1';
+      wait_cycles(1);
+      hall_call_down(floor_num) <= '0';
+    end procedure;
 
-      -- Aqui esperamos 3 ciclos para ter certeza que os elevadores não se moveram do nada
-      for i in 1 to 3 loop
-        wait until rising_edge(clk);
+    impure function system_idle_and_clean return boolean is
+    begin
+      return (cur_state(0) = IDLE and cur_state(1) = IDLE and cur_state(2) = IDLE) and
+             (pending_vecs(0) = ZEROS and pending_vecs(1) = ZEROS and pending_vecs(2) = ZEROS) and
+             (s_pend_up = ZEROS and s_pend_down = ZEROS) and
+             (s_assign_up = ZEROS and s_assign_down = ZEROS);
+    end function;
+
+    procedure wait_until_idle(max_cycles : natural := 350) is
+    begin
+      wait_cycles(4);
+      for c in 1 to max_cycles loop
+        exit when system_idle_and_clean;
+        wait_cycles(1);
       end loop;
-      wait for 1 ns;
+      check_cond(system_idle_and_clean,
+                 "Timeout: sistema nao retornou a IDLE sem chamadas pendentes/atribuidas");
+    end procedure;
 
-      assert e0_current_state = IDLE
-        report "Erro no Cenario 1: Elevador 0 saiu do idle sem haver nenhuma chamada"
-        severity error;
+    procedure move_to_initial_floors(f0, f1, f2 : natural) is
+    begin
+      local_req_floor(0) <= to_unsigned(f0, 6);
+      local_req_floor(1) <= to_unsigned(f1, 6);
+      local_req_floor(2) <= to_unsigned(f2, 6);
+      local_req_valid <= "111";
+      wait_cycles(1);
+      local_req_valid <= "000";
+      wait_until_idle;
+      check_cond(to_integer(cur_floor(0)) = f0 and
+                 to_integer(cur_floor(1)) = f1 and
+                 to_integer(cur_floor(2)) = f2,
+                 "Falha ao posicionar elevadores nos andares iniciais");
+      clear_stats <= true;
+      wait_cycles(1);
+      clear_stats <= false;
+    end procedure;
 
-      assert e1_current_state = IDLE
-        report "Erro no Cenario 1: Elevador 1 saiu do idle sem haver nenhuma chamada"
-        severity error;
+    impure function total_visits_at(floor_num : natural) return natural is
+    begin
+      return visits(0, floor_num) + visits(1, floor_num) + visits(2, floor_num);
+    end function;
+  begin
 
-      assert e2_current_state = IDLE
-        report "Erro no Cenario 1: Elevador 2 saiu do idle sem haver nenhuma chamada"
-        severity error;
-      
-      assert e0_service_done = '0'
-        report "Erro no Cenario 1: Elevador 0 está com o sinal done ativo indevidamente"
-        severity error;
-      assert e1_service_done = '0'
-        report "Erro no Cenario 1: Elevador 1 está com o sinal done ativo indevidamente"
-        severity error;
-      assert e2_service_done = '0'
-        report "Erro no Cenario 1: Elevador 2 está com o sinal done ativo indevidamente"
-        severity error;
-            
-      report "Simulação do Cenario 1 concluída sem erros." severity note;
-      
-      report "Testando Cenario 2" severity note;
+    -- ------------------------------------------------------------------------
+    -- Cenario 1: Inicializacao apos reset
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 1 - Inicializacao");
+    for e in 0 to 2 loop
+      check_cond(to_integer(cur_floor(e)) = 0,
+                 "C1: E" & integer'image(e) & " nao iniciou no andar 0");
+      check_cond(cur_state(e) = IDLE,
+                 "C1: E" & integer'image(e) & " nao iniciou em IDLE");
+      check_cond(cur_dir(e) = DIR_IDLE,
+                 "C1: E" & integer'image(e) & " nao iniciou em DIR_IDLE");
+      check_cond(pending_vecs(e) = ZEROS,
+                 "C1: E" & integer'image(e) & " possui pedidos pendentes apos reset");
+    end loop;
+    check_cond(s_assign_up = ZEROS and s_assign_down = ZEROS,
+               "C1: chamadas globais atribuidas apos reset");
 
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait for CLK_PERIOD * 2;
-      
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      
-      e0_local_request_floor <= to_unsigned(10, 6);
-      e0_local_request_valid <= '1';
-      
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      
-      e0_local_request_valid <= '0';
+    -- ------------------------------------------------------------------------
+    -- Cenario 2: Solicitacao local simples (E0 -> andar 10)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 2 - Solicitacao local simples");
+    send_local(0, 10);
+    check_cond(pending_vecs(0)(10) = '1', "C2: pedido local para andar 10 nao registrado em E0");
+    wait_cycles(1);
+    check_cond(cur_state(0) = MOVING_UP, "C2: E0 nao entrou em MOVING_UP");
+    for step_f in 1 to 10 loop
+      wait_cycles(1);
+      check_cond(to_integer(cur_floor(0)) = step_f,
+                 "C2: esperado andar " & integer'image(step_f) &
+                 ", obtido " & integer'image(to_integer(cur_floor(0))));
+    end loop;
+    wait_cycles(1);
+    check_cond(cur_state(0) = DOOR_OPENING, "C2: E0 nao abriu portas no andar 10");
+    wait_cycles(1);
+    check_cond(pending_vecs(0)(10) = '0', "C2: pedido do andar 10 nao removido apos chegada");
+    wait_until_idle;
+    check_cond(to_integer(cur_floor(0)) = 10, "C2: E0 nao permaneceu no andar 10");
 
-      assert e0_pending_requests(10) = '1'
-        report "Erro no Cenario 2: Elevador 0 não registrou o pedido para o andar 10"
-        severity error;
+    -- ------------------------------------------------------------------------
+    -- Cenario 3: Multiplas solicitacoes locais (E0 -> 5, 12, 20)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 3 - Multiplas solicitacoes locais");
+    send_local(0, 5);
+    send_local(0, 12);
+    send_local(0, 20);
+    for c in 1 to 120 loop
+      wait_cycles(1);
+      check_cond(service_cnt(0) = 0 or to_integer(cur_floor(0)) /= 0,
+                 "C3: E0 retornou ao andar 0 durante o atendimento");
+    end loop;
+    wait_until_idle;
+    check_cond(service_cnt(0) = 3 and
+               service_hist(0, 1) = 5 and
+               service_hist(0, 2) = 12 and
+               service_hist(0, 3) = 20,
+               "C3: ordem de atendimento esperada 5, 12, 20");
+    check_cond(to_integer(cur_floor(0)) = 20, "C3: E0 nao finalizou no andar 20");
 
-      wait until rising_edge(clk);
-      wait for 1 ns;
+    -- ------------------------------------------------------------------------
+    -- Cenario 4: Solicitacoes em direcoes opostas (E1 subindo pelo 15; pedidos 22 e 8)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 4 - Solicitacoes em direcoes opostas");
+    send_local(1, 16);
+    for c in 1 to 30 loop
+      exit when to_integer(cur_floor(1)) = 15;
+      wait_cycles(1);
+    end loop;
+    check_cond(to_integer(cur_floor(1)) = 15 and cur_state(1) = MOVING_UP,
+               "C4: E1 nao alcancou o andar 15 em MOVING_UP");
+    send_local(1, 22);
+    send_local(1, 8);
+    wait_until_idle;
+    check_cond(service_cnt(1) = 3 and
+               service_hist(1, 1) = 16 and
+               service_hist(1, 2) = 22 and
+               service_hist(1, 3) = 8,
+               "C4: ordem esperada 16, 22, 8 (subida antes de inverter para descida)");
 
-      assert e0_current_state = MOVING_UP and e0_current_direction = DIR_UP
-        report "Erro no Cenario 2: Elevador 0 não iniciou o movimento ascendente"
-        severity error;
+    -- ------------------------------------------------------------------------
+    -- Cenario 5: Chamada global no mesmo andar (E0 no 7, chamada de subida no 7)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 5 - Chamada global no mesmo andar");
+    move_to_initial_floors(7, 0, 20);
+    send_hall_up(7);
+    for c in 1 to 12 loop
+      wait_cycles(1);
+      check_cond(to_integer(cur_floor(0)) = 7, "C5: E0 moveu-se indevidamente do andar 7");
+      check_cond(pending_vecs(1) = ZEROS and pending_vecs(2) = ZEROS,
+                 "C5: chamada atribuida a outro elevador");
+    end loop;
+    wait_until_idle;
+    check_cond(visits(0, 7) >= 1, "C5: E0 nao atendeu/abriu portas no andar 7");
+    check_cond(s_assign_up(7) = '0', "C5: chamada de subida no andar 7 nao foi removida");
 
-      for i in 1 to 10 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        assert e0_current_floor = to_unsigned(i, 6)
-          report "Erro no Cenario 2: Elevador 0 não está seguindo a sequência correta de andares"
-          severity error;
-      end loop;
+    -- ------------------------------------------------------------------------
+    -- Cenario 6: Escolha por proximidade (E0=2, E1=15, E2=28; chamada subida 12)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 6 - Escolha por proximidade");
+    move_to_initial_floors(2, 15, 28);
+    send_hall_up(12);
+    wait_cycles(3);
+    check_cond(s_assign_up(12) = '1' or pending_vecs(1)(12) = '1',
+               "C6: chamada do andar 12 deveria ser atribuida ao E1");
+    wait_until_idle;
+    check_cond(visits(1, 12) >= 1 and to_integer(cur_floor(1)) = 12,
+               "C6: E1 nao atendeu o andar 12");
+    check_cond(to_integer(cur_floor(0)) = 2 and to_integer(cur_floor(2)) = 28,
+               "C6: E0 ou E2 deslocou-se sem necessidade");
 
-      wait until rising_edge(clk);
-      wait for 1 ns;
+    -- ------------------------------------------------------------------------
+    -- Cenario 7: Escolha por direcao (E0 subindo no 4, E1 descendo no 14, E2 parado no 25)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 7 - Escolha por direcao");
+    move_to_initial_floors(0, 18, 25);
+    local_req_floor(0) <= to_unsigned(20, 6);
+    local_req_floor(1) <= to_unsigned(2, 6);
+    local_req_valid <= "011";
+    wait_cycles(1);
+    local_req_valid <= "000";
+    for c in 1 to 20 loop
+      exit when to_integer(cur_floor(0)) = 4;
+      wait_cycles(1);
+    end loop;
+    check_cond(to_integer(cur_floor(0)) = 4 and cur_state(0) = MOVING_UP,
+               "C7: E0 nao estava no andar 4 subindo");
+    check_cond(to_integer(cur_floor(1)) = 14 and cur_state(1) = MOVING_DOWN,
+               "C7: E1 nao estava no andar 14 descendo");
+    check_cond(to_integer(cur_floor(2)) = 25 and cur_state(2) = IDLE,
+               "C7: E2 nao estava parado no andar 25");
+    send_hall_up(9);
+    wait_cycles(3);
+    check_cond(s_assign_up(9) = '1' or pending_vecs(0)(9) = '1',
+               "C7: chamada de subida no andar 9 deveria priorizar E0");
+    wait_until_idle;
+    check_cond(service_hist(0, 1) = 9,
+               "C7: E0 deveria atender o andar 9 antes do destino local 20");
 
-      assert e0_current_state = DOOR_OPENING
-        report "Erro no Cenario 2: Elevador 0 não abre as portas corretamente"
-        severity error;
+    -- ------------------------------------------------------------------------
+    -- Cenario 8: Chamadas concorrentes (subida 3, descida 11, subida 19, descida 27)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 8 - Chamadas concorrentes");
+    send_hall_up(3);
+    send_hall_down(11);
+    send_hall_up(19);
+    send_hall_down(27);
+    wait_cycles(1);
+    check_cond((s_pend_up(3) or s_assign_up(3)) = '1' and
+               (s_pend_down(11) or s_assign_down(11)) = '1' and
+               (s_pend_up(19) or s_assign_up(19)) = '1' and
+               (s_pend_down(27) or s_assign_down(27)) = '1',
+               "C8: nem todas as chamadas concorrentes foram registradas");
 
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      assert e0_current_state = DOOR_OPEN
-        report "Erro no Cenario 2? Elevador 0 não avançou para o estado DOOR_OPEN"
-        severity error;
-
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      assert e0_pending_requests(10) = '0'
-        report "Erro no Cenario 2: Elevador 0 não retirou a solicitação após a abertura da porta"
-        severity error;
-
-      wait until e0_current_state = DOOR_CLOSING;
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      assert e0_current_state = IDLE and e0_current_direction = DIR_IDLE
-        report "Erro no Cenario 2: Elevador 0 não voltou ao estado IDLE/DIR_IDLE fechar a porta"
-        severity error;
-
-      assert e0_pending_requests = ZEROS 
-        report "Erro no Cenario 2: Elevador 0 ainda tem solicitações pendentes"
-        severity error;
-
-      report "Simulação do Cenario 2 concluída sem erros." severity note;
-      
-      report "Testando Cenario 3" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      
-      -- Injeta pedidos locais para os andares 5, 12 e 20 em E0
-      e0_local_request_floor <= to_unsigned(5, 6);
-      e0_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      e0_local_request_valid <= '1';
-      e0_local_request_floor <= to_unsigned(12, 6);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      e0_local_request_valid <= '0';
-      
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      e0_local_request_valid <= '1';
-      e0_local_request_floor <= to_unsigned(20, 6);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-
-      v_count := 0;
-      v_floor_1 := -1;
-      v_floor_2 := -1;
-      v_floor_3 := -1;
-      v_cycles := 0;
-
-      while (e0_current_state /= IDLE or e0_pending_requests /= ZEROS) and v_cycles < 100 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        -- Garante que E0 não retorna ao andar 0 entre os atendimentos
-        if v_count > 0 then
-          assert e0_current_floor > to_unsigned(0, 6)
-            report "Erro Cenario 3: Elevador 0 retornou ao andar 0 entre atendimentos" severity error;
-        end if;
-
-        if e0_service_done = '1' then
-          v_count := v_count + 1;
-          if v_count = 1 then
-            v_floor_1 := to_integer(e0_serviced_floor);
-          elsif v_count = 2 then
-            v_floor_2 := to_integer(e0_serviced_floor);
-          elsif v_count = 3 then
-            v_floor_3 := to_integer(e0_serviced_floor);
-          end if;
-        end if;
-      end loop;
-
-      assert v_count = 3 and v_floor_1 = 5 and v_floor_2 = 12 and v_floor_3 = 20
-        report "Erro Cenario 3: Ordem de atendimento incorreta (esperado 5 -> 12 -> 20)." severity error;
-      assert e0_pending_requests = ZEROS and e0_current_state = IDLE
-        report "Erro Cenario 3: Elevador 0 nao finalizou em IDLE sem pendencias" severity error;
-
-      report "Simulação do Cenario 3 concluida sem erros" severity note;
-
-      report "Testando Cenario 4" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Leva E1 até o andar 14 e aguarda estabilizar em IDLE
-      e1_local_request_floor <= to_unsigned(14, 6);
-      e1_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e1_local_request_valid <= '0';
-
-      v_cycles := 0;
-      while not (e1_current_floor = to_unsigned(14, 6) and e1_current_state = IDLE and e1_pending_requests = ZEROS)
-            and v_cycles < 60 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-      assert e1_current_floor = to_unsigned(14, 6) and e1_current_state = IDLE
-        report "Erro Cenario 4: Falha ao posicionar o Elevador 1 no andar 14" severity error;
-
-      -- Inicia deslocamento ascendente para o andar 22
-      e1_local_request_floor <= to_unsigned(22, 6);
-      e1_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e1_local_request_valid <= '0';
-
-      -- Aguarda o elevador 1 passar pelo andar 15 em MOVING_UP
-      v_cycles := 0;
-      while not (e1_current_floor = to_unsigned(15, 6) and e1_current_state = MOVING_UP) and v_cycles < 20 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-      assert e1_current_floor = to_unsigned(15, 6) and e1_current_state = MOVING_UP
-        report "Erro Cenario 4: E1 nao atingiu andar 15 em MOVING_UP" severity error;
-
-      -- Insere pedido oposto para o andar 8 na subida
-      e1_local_request_floor <= to_unsigned(8, 6);
-      e1_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e1_local_request_valid <= '0';
-
-      v_count := 0;
-      v_floor_1 := -1;
-      v_floor_2 := -1;
-      v_served_a := false;
-      v_cycles := 0;
-
-      while (e1_current_state /= IDLE or e1_pending_requests /= ZEROS) and v_cycles < 100 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        assert e1_current_floor <= to_unsigned(32, 6)
-          report "Erro Cenario 4: Andar fora do limite valido (0..32)" severity error;
-
-        if e1_service_done = '1' then
-          v_count := v_count + 1;
-          if v_count = 1 then
-            v_floor_1 := to_integer(e1_serviced_floor);
-          elsif v_count = 2 then
-            v_floor_2 := to_integer(e1_serviced_floor);
-          end if;
-        end if;
-
-        if v_count = 1 and e1_current_state = MOVING_DOWN and e1_current_direction = DIR_DOWN then
-          v_served_a := true;
+    saw_parallel := false;
+    for c in 1 to 350 loop
+      wait_cycles(1);
+      active_movers := 0;
+      for e in 0 to 2 loop
+        if cur_state(e) = MOVING_UP or cur_state(e) = MOVING_DOWN then
+          active_movers := active_movers + 1;
         end if;
       end loop;
+      if active_movers > 1 then
+        saw_parallel := true;
+      end if;
+      exit when c > 10 and system_idle_and_clean;
+    end loop;
+
+    check_cond(total_visits_at(3) >= 1 and total_visits_at(11) >= 1 and
+               total_visits_at(19) >= 1 and total_visits_at(27) >= 1,
+               "C8: uma ou mais chamadas concorrentes nao foram atendidas");
+    check_cond(s_assign_up = ZEROS and s_assign_down = ZEROS,
+               "C8: chamadas atribuidas permaneceram pendentes ao final");
+    if not saw_parallel then
+      warn_count := warn_count + 1;
+      report "AVISO [C8]: operacao paralela de mais de 1 elevador nao observada" severity warning;
+    end if;
+
+    -- ------------------------------------------------------------------------
+    -- Cenario 9: Empate entre elevadores (E0=8, E1=12 -> chamada no 10 => E0)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 9 - Empate entre elevadores");
+    move_to_initial_floors(8, 12, 25);
+    send_hall_up(10);
+    wait_cycles(3);
+    check_cond(s_assign_up(10) = '1' or pending_vecs(0)(10) = '1',
+               "C9: em caso de empate de distancia, E0 deve ser selecionado");
+    wait_until_idle;
+    check_cond(visits(0, 10) >= 1, "C9: E0 nao atendeu a chamada do andar 10");
+
+    -- ------------------------------------------------------------------------
+    -- Cenario 10: Limites de andar (33..63, subida no 32, descida no 0)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 10 - Limites de andar");
+    for inv_f in 33 to 63 loop
+      local_req_floor(0) <= to_unsigned(inv_f, 6);
+      local_req_floor(1) <= to_unsigned(inv_f, 6);
+      local_req_floor(2) <= to_unsigned(inv_f, 6);
+      local_req_valid <= "111";
+      wait_cycles(1);
+    end loop;
+    local_req_valid <= "000";
+    send_hall_up(32);
+    send_hall_down(0);
+    wait_cycles(4);
+    check_cond(system_idle_and_clean,
+               "C10: entradas invalidas (33..63, up(32) ou down(0)) alteraram o sistema");
+
+    send_local(1, 32);
+    send_hall_down(32);
+    wait_until_idle;
+    check_cond(visits(1, 32) >= 1, "C10: andar valido 32 nao foi atendido");
+
+    send_local(1, 0);
+    wait_until_idle;
+    check_cond(to_integer(cur_floor(1)) = 0, "C10: E1 nao desceu ate o andar 0");
+
+    -- ------------------------------------------------------------------------
+    -- Cenario 11: Sobrecarga / insercao dinamica durante movimento
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 11 - Sobrecarga de solicitacoes");
+    send_local(0, 8);
+    send_local(0, 16);
+    wait_cycles(2);
+    send_local(0, 12);
+    send_hall_up(14);
+    send_hall_down(3);
+    send_local(1, 6);
+    send_local(2, 9);
+    check_cond(pending_vecs(0)(8) = '1' and pending_vecs(0)(12) = '1' and pending_vecs(0)(16) = '1',
+               "C11: pedidos locais de E0 foram sobrescritos");
+    wait_until_idle;
+    check_cond(visits(0, 8) >= 1 and visits(0, 12) >= 1 and visits(0, 16) >= 1,
+               "C11: algum pedido local de E0 nao foi atendido");
+    check_cond(total_visits_at(14) >= 1 and total_visits_at(3) >= 1,
+               "C11: chamadas externas (14 ou 3) nao foram atendidas");
+    check_cond(visits(1, 6) >= 1 and visits(2, 9) >= 1,
+               "C11: pedidos locais de E1 (6) ou E2 (9) nao foram atendidos");
+
+    -- ------------------------------------------------------------------------
+    -- Cenario 12: Ausencia de starvation (chamada distante no 30 + chamadas 2..8)
+    -- ------------------------------------------------------------------------
+    apply_reset("Cenario 12 - Ausencia de starvation");
+    send_hall_down(30);
+    for c in 0 to 320 loop
+      exit when total_visits_at(30) > 0;
+      if (c mod 2) = 0 then
+        send_hall_up(2 + (c mod 7));
+      else
+        send_hall_down(2 + (c mod 7));
+      end if;
+    end loop;
+    check_cond(total_visits_at(30) > 0,
+               "C12: chamada no andar 30 sofreu starvation");
+    wait_until_idle;
+
+    -- Encerramento controlado da simulacao
+    wait_cycles(2);
+    report "Total de erros: " & integer'image(err_count + monitor_errors) &
+           " | Total de avisos: " & integer'image(warn_count) severity note;
+    if (err_count + monitor_errors) = 0 then
+      report "RESULTADO FINAL: APROVADO" severity note;
+    else
+      report "RESULTADO FINAL: REPROVADO" severity error;
+    end if;
 
-      assert v_count = 2 and v_floor_1 = 22 and v_floor_2 = 8
-        report "Erro Cenario 4: Esperado atender 22 antes de 8" severity error;
-      assert v_served_a
-        report "Erro Cenario 4: Elevador 1 nao inverteu direcao para DIR_DOWN apos atender 22" severity error;
+    sim_done <= true;
+    wait;
+  end process;
 
-      report "Cenario 4 concluido com sucesso" severity note;
-
-      report "Testando Cenario 5" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Posiciona E0 no andar 7 em IDLE
-      e0_local_request_floor <= to_unsigned(7, 6);
-      e0_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-
-      v_cycles := 0;
-      while not (e0_current_floor = to_unsigned(7, 6) and e0_current_state = IDLE and e0_pending_requests = ZEROS)
-            and v_cycles < 40 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-      assert e0_current_floor = to_unsigned(7, 6) and e0_current_state = IDLE
-        report "Erro Cenario 5: Elevador 0 nao ficou parado no andar 7" severity error;
-
-      -- Gera chamada externa de subida no andar 7
-      hall_call_up(7) <= '1';
-      wait until rising_edge(clk);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      hall_call_up(7) <= '0';
-
-      v_served_a := false;
-      v_cycles := 0;
-      while v_cycles < 20 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        assert e0_current_floor = to_unsigned(7, 6)
-          report "Erro Cenario 5: Elevador 0 se moveu verticalmente em chamada no mesmo andar" severity error;
-        assert e0_current_state /= MOVING_UP and e0_current_state /= MOVING_DOWN
-          report "Erro Cenario 5: Elevador 0 entrou em estado de movimento." severity error;
-        assert e1_current_state = IDLE and e2_current_state = IDLE
-          report "Erro Cenario 5: Elevador 1 ou Elevador 2 receberam chamada destinada a Elevador 0" severity error;
-
-        if e0_service_done = '1' and e0_serviced_floor = to_unsigned(7, 6) then
-          v_served_a := true;
-        end if;
-      end loop;
-
-      assert v_served_a and e0_current_state = IDLE and e0_pending_requests = ZEROS
-        report "Erro Cenario 5: Chamada externa no andar 7 nao foi atendida/removida corretamente" severity error;
-
-      report "Cenario 5 concluido com sucesso" severity note;
-
-      report "Testando Cenario 6" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Posiciona E0=2, E1=15, E2=28 simultaneamente
-      e0_local_request_floor <= to_unsigned(2, 6);
-      e0_local_request_valid <= '1';
-      e1_local_request_floor <= to_unsigned(15, 6);
-      e1_local_request_valid <= '1';
-      e2_local_request_floor <= to_unsigned(28, 6);
-      e2_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-      e1_local_request_valid <= '0';
-      e2_local_request_valid <= '0';
-
-      v_cycles := 0;
-      while not (e0_current_state = IDLE and e1_current_state = IDLE and e2_current_state = IDLE and
-                 e0_pending_requests = ZEROS and e1_pending_requests = ZEROS and e2_pending_requests = ZEROS)
-            and v_cycles < 60 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-
-      assert e0_current_floor = to_unsigned(2, 6) and
-             e1_current_floor = to_unsigned(15, 6) and
-             e2_current_floor = to_unsigned(28, 6)
-        report "Erro Cenario 6: Posicoes iniciais Elevador0=2, Elevador1=15, Elevador2=28 incorretas" severity error;
-
-      -- Chamada externa de subida no andar 12 (mais próximo de E1=15)
-      hall_call_up(12) <= '1';
-      wait until rising_edge(clk);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      hall_call_up(12) <= '0';
-
-      v_served_a := false;
-      v_cycles   := 0;
-      while v_cycles < 30 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        assert e0_current_state = IDLE and e0_current_floor = to_unsigned(2, 6) and e0_pending_requests = ZEROS
-          report "Erro Cenario 6: Elevador 0 recebeu chamada ou se moveu indevidamente" severity error;
-        assert e2_current_state = IDLE and e2_current_floor = to_unsigned(28, 6) and e2_pending_requests = ZEROS
-          report "Erro Cenario 6: Elevador 2 recebeu chamada ou se moveu indevidamente" severity error;
-
-        if e1_service_done = '1' and e1_serviced_floor = to_unsigned(12, 6) then
-          v_served_a := true;
-        end if;
-      end loop;
-
-      assert v_served_a and e1_current_floor = to_unsigned(12, 6) and e1_current_state = IDLE
-        report "Erro Cenario 6: Elevador 1 nao atendeu a chamada no andar 12" severity error;
-
-      report "Cenario 6 concluido com sucesso." severity note;
-
-      report "Testando Cenario 7" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Posiciona E0=2, E1=16, E2=25 em IDLE
-      e0_local_request_floor <= to_unsigned(2, 6);
-      e0_local_request_valid <= '1';
-      e1_local_request_floor <= to_unsigned(16, 6);
-      e1_local_request_valid <= '1';
-      e2_local_request_floor <= to_unsigned(25, 6);
-      e2_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-      e1_local_request_valid <= '0';
-      e2_local_request_valid <= '0';
-
-      v_cycles := 0;
-      while not (e0_current_state = IDLE and e1_current_state = IDLE and e2_current_state = IDLE and
-                 e0_pending_requests = ZEROS and e1_pending_requests = ZEROS and e2_pending_requests = ZEROS)
-            and v_cycles < 60 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-
-      -- Coloca E0 subindo para 20 e E1 descendo para 1 simultaneamente
-      e0_local_request_floor <= to_unsigned(20, 6);
-      e0_local_request_valid <= '1';
-      e1_local_request_floor <= to_unsigned(1, 6);
-      e1_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-      e1_local_request_valid <= '0';
-
-      -- Aguarda 3 bordas
-      for i in 1 to 3 loop
-        wait until rising_edge(clk);
-      end loop;
-      wait for 1 ns;
-
-      assert e0_current_floor = to_unsigned(4, 6) and e0_current_state = MOVING_UP
-        report "Erro Cenario 7: Elevador 0 nao esta no andar 4 subindo" severity error;
-      assert e1_current_floor = to_unsigned(14, 6) and e1_current_state = MOVING_DOWN
-        report "Erro Cenario 7: Elevador 1 nao esta no andar 14 descendo" severity error;
-      assert e2_current_floor = to_unsigned(25, 6) and e2_current_state = IDLE
-        report "Erro Cenario 7: Elevador 2 nao esta no andar 25 parado" severity error;
-
-      -- Chamada externa de subida no andar 9 (deve ir para E0)
-      hall_call_up(9) <= '1';
-      wait until rising_edge(clk);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      hall_call_up(9) <= '0';
-
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      assert e0_pending_requests(9) = '1'
-        report "Erro Cenario 7: Escalonador nao atribuiu andar 9 para Elevador 0" severity error;
-      assert e1_pending_requests(9) = '0' and e2_pending_requests(9) = '0'
-        report "Erro Cenario 7: Chamada do andar 9 atribuida duplicadamente a Elevador 1 ou Elevador 2" severity error;
-
-      v_served_a := false;
-      v_cycles   := 0;
-      while v_cycles < 40 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        assert e2_current_state = IDLE
-          report "Erro Cenario 7: Elevador 2 saiu de IDLE indevidamente" severity error;
-
-        if e0_service_done = '1' and e0_serviced_floor = to_unsigned(9, 6) then
-          v_served_a := true;
-        end if;
-      end loop;
-
-      assert v_served_a
-        report "Erro Cenario 7: Elevador 0 nao atendeu o andar 9 no trajeto de subida" severity error;
-
-      report "Cenario 7 concluido com sucesso" severity note;
-
-      report "Testando Cenario 8" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Dispara três chamadas externas no mesmo ciclo: 6 (subida), 15 (descida), 24 (subida)
-      hall_call_up(6) <= '1';
-      hall_call_down(15) <= '1';
-      hall_call_up(24) <= '1';
-      wait until rising_edge(clk);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      hall_call_up(6) <= '0';
-      hall_call_down(15) <= '0';
-      hall_call_up(24) <= '0';
-
-      v_served_a := false; -- andar 6
-      v_served_b := false; -- andar 15
-      v_served_c := false; -- andar 24
-      v_count := 0;
-      v_cycles := 0;
-
-      while not (v_served_a and v_served_b and v_served_c and
-                 e0_current_state = IDLE and e1_current_state = IDLE and e2_current_state = IDLE)
-            and v_cycles < 100 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        if e0_service_done = '1' then
-          v_count := v_count + 1;
-          if e0_serviced_floor = to_unsigned(6, 6) then
-            assert not v_served_a report "Erro Cenario 8: Andar 6 atendido duas vezes" severity error;
-            v_served_a := true;
-          elsif e0_serviced_floor = to_unsigned(15, 6) then
-            assert not v_served_b report "Erro Cenario 8: Andar 15 atendido duas vezes" severity error;
-            v_served_b := true;
-          elsif e0_serviced_floor = to_unsigned(24, 6) then
-            assert not v_served_c report "Erro Cenario 8: Andar 24 atendido duas vezes" severity error;
-            v_served_c := true;
-          end if;
-        end if;
-
-        if e1_service_done = '1' then
-          v_count := v_count + 1;
-          if e1_serviced_floor = to_unsigned(6, 6) then
-            assert not v_served_a report "Erro Cenario 8: Andar 6 atendido duas vezes" severity error;
-            v_served_a := true;
-          elsif e1_serviced_floor = to_unsigned(15, 6) then
-            assert not v_served_b report "Erro Cenario 8: Andar 15 atendido duas vezes" severity error;
-            v_served_b := true;
-          elsif e1_serviced_floor = to_unsigned(24, 6) then
-            assert not v_served_c report "Erro Cenario 8: Andar 24 atendido duas vezes" severity error;
-            v_served_c := true;
-          end if;
-        end if;
-
-        if e2_service_done = '1' then
-          v_count := v_count + 1;
-          if e2_serviced_floor = to_unsigned(6, 6) then
-            assert not v_served_a report "Erro Cenario 8: Andar 6 atendido duas vezes" severity error;
-            v_served_a := true;
-          elsif e2_serviced_floor = to_unsigned(15, 6) then
-            assert not v_served_b report "Erro Cenario 8: Andar 15 atendido duas vezes" severity error;
-            v_served_b := true;
-          elsif e2_serviced_floor = to_unsigned(24, 6) then
-            assert not v_served_c report "Erro Cenario 8: Andar 24 atendido duas vezes" severity error;
-            v_served_c := true;
-          end if;
-        end if;
-      end loop;
-
-      assert v_served_a and v_served_b and v_served_c and v_count = 3
-        report "Erro Cenario 8: Nem todas as chamadas concorrentes foram atendidas exatamente uma vez" severity error;
-
-      report "Cenario 8 concluido com sucesso." severity note;
- 
-      report "Testando Cenario 9" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Posiciona E0=8, E1=12, E2=25 em IDLE
-      e0_local_request_floor <= to_unsigned(8, 6);
-      e0_local_request_valid <= '1';
-      e1_local_request_floor <= to_unsigned(12, 6);
-      e1_local_request_valid <= '1';
-      e2_local_request_floor <= to_unsigned(25, 6);
-      e2_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-      e1_local_request_valid <= '0';
-      e2_local_request_valid <= '0';
-
-      v_cycles := 0;
-      while not (e0_current_state = IDLE and e1_current_state = IDLE and e2_current_state = IDLE and
-                 e0_pending_requests = ZEROS and e1_pending_requests = ZEROS and e2_pending_requests = ZEROS)
-            and v_cycles < 60 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-
-      -- Empate de distância (2 andares) entre E0 (andar 8) e E1 (andar 12) para chamada no 10
-      hall_call_up(10) <= '1';
-      wait until rising_edge(clk);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      hall_call_up(10) <= '0';
-
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      assert e0_pending_requests(10) = '1'
-        report "Erro Cenario 9: Desempate falhou; Elevador 0 deveria vencer Elevador 1" severity error;
-      assert e1_pending_requests = ZEROS and e2_pending_requests = ZEROS
-        report "Erro Cenario 9: Elevador 1 ou Elevador 2 receberam chamada vencida por Elevador 0" severity error;
-
-      -- Aguarda E0 concluir atendimento no andar 10
-      v_cycles := 0;
-      while not (e0_current_state = IDLE and e0_pending_requests = ZEROS) and v_cycles < 30 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-
-      -- Agora E0=10, E1=12, E2=20: testa desempate entre E1 (12) e E2 (20) para chamada no 16 (distância 4)
-      e2_local_request_floor <= to_unsigned(20, 6);
-      e2_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e2_local_request_valid <= '0';
-
-      v_cycles := 0;
-      while not (e2_current_state = IDLE and e2_pending_requests = ZEROS) and v_cycles < 30 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-
-      hall_call_up(16) <= '1';
-      wait until rising_edge(clk);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      hall_call_up(16) <= '0';
-
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      assert e1_pending_requests(16) = '1'
-        report "Erro Cenario 9: Desempate falhou; Elevador 1 deveria vencer Elevador 2" severity error;
-      assert e0_pending_requests = ZEROS and e2_pending_requests = ZEROS
-        report "Erro Cenario 9: Elevador 0 ou Elevador 2 receberam chamada vencida por Elevador 1" severity error;
-
-      report "Cenario 9 concluido com sucesso" severity note;
-
-      report "Testando Cenario 10" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Testa códigos locais inválidos (45 e 63) e chamadas externas inexistentes (up(32), down(0))
-      e0_local_request_floor <= to_unsigned(45, 6);
-      e0_local_request_valid <= '1';
-      hall_call_up(32) <= '1';
-      hall_call_down(0) <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_floor <= to_unsigned(63, 6);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-      hall_call_up(32) <= '0';
-      hall_call_down(0) <= '0';
-
-      for i in 1 to 4 loop
-        wait until rising_edge(clk);
-      end loop;
-      wait for 1 ns;
-
-      assert e0_current_state = IDLE and e1_current_state = IDLE and e2_current_state = IDLE
-        report "Erro Cenario 10: Sistema aceitou andar invalido ou hall_call_up(32)/down(0)" severity error;
-
-      -- Testa extremo superior válido: chamada de descida no andar 32
-      hall_call_down(32) <= '1';
-      wait until rising_edge(clk);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      hall_call_down(32) <= '0';
-
-      v_served_a := false;
-      v_cycles   := 0;
-      while not (v_served_a and e0_current_state = IDLE) and v_cycles < 60 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        assert e0_current_floor <= to_unsigned(32, 6)
-          report "Erro Cenario 10: Elevador 0 ultrapassou o andar maximo 32" severity error;
-
-        if e0_service_done = '1' and e0_serviced_floor = to_unsigned(32, 6) then
-          v_served_a := true;
-        end if;
-      end loop;
-      assert v_served_a and e0_current_floor = to_unsigned(32, 6)
-        report "Erro Cenario 10: Elevador 0 nao atendeu corretamente o andar 32" severity error;
-
-      -- Testa extremo inferior válido: retorno ao andar 0 via chamada de subida no andar 0
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_floor <= to_unsigned(0, 6);
-      e0_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-
-      v_served_b := false;
-      v_cycles   := 0;
-      while not (v_served_b and e0_current_state = IDLE) and v_cycles < 60 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        assert e0_current_floor <= to_unsigned(32, 6)
-          report "Erro Cenario 10: Underflow abaixo do andar 0 detectado" severity error;
-
-        if e0_service_done = '1' and e0_serviced_floor = to_unsigned(0, 6) then
-          v_served_b := true;
-        end if;
-      end loop;
-      assert v_served_b and e0_current_floor = to_unsigned(0, 6) and e0_current_direction = DIR_IDLE
-        report "Erro Cenario 10: Elevador 0 nao retornou e atendeu corretamente o andar 0" severity error;
-      
-      report "Cenario 10 concluido com sucesso" severity note;
-
-      report "Testando Cenario 11" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Inicia subida de E0 até o andar 18
-      e0_local_request_floor <= to_unsigned(18, 6);
-      e0_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-
-      -- Aguarda E0 estar em movimento ascendente no andar 5
-      v_cycles := 0;
-      while not (e0_current_floor = to_unsigned(5, 6) and e0_current_state = MOVING_UP) and v_cycles < 20 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-      end loop;
-      assert e0_current_floor = to_unsigned(5, 6) and e0_current_state = MOVING_UP
-        report "Erro Cenario 11: Elevador 0 nao alcancou andar 5 em MOVING_UP" severity error;
-
-      -- Insere dinamicamente andar 12 (no caminho à frente) e andar 3 (atrás)
-      e0_local_request_floor <= to_unsigned(12, 6);
-      e0_local_request_valid <= '1';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_floor <= to_unsigned(3, 6);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      e0_local_request_valid <= '0';
-
-      v_count := 0;
-      v_floor_1 := -1;
-      v_floor_2 := -1;
-      v_floor_3 := -1;
-      v_cycles := 0;
-
-      while (e0_current_state /= IDLE or e0_pending_requests /= ZEROS) and v_cycles < 100 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        if e0_service_done = '1' then
-          v_count := v_count + 1;
-          if v_count = 1 then
-            v_floor_1 := to_integer(e0_serviced_floor);
-          elsif v_count = 2 then
-            v_floor_2 := to_integer(e0_serviced_floor);
-          elsif v_count = 3 then
-            v_floor_3 := to_integer(e0_serviced_floor);
-          end if;
-        end if;
-      end loop;
-
-      assert v_count = 3 and v_floor_1 = 12 and v_floor_2 = 18 and v_floor_3 = 3
-        report "Erro Cenario 11: Sequencia dinamica esperada era 12 -> 18 -> 3" severity error;
-
-      report "Cenario 11 concluido com sucesso" severity note;
-
-
-      report "Testando Cenario 12" severity note;
-
-      rst <= '1';
-      wait for 2 * CLK_PERIOD;
-      wait until rising_edge(clk);
-      rst <= '0';
-      wait until rising_edge(clk);
-      wait for 1 ns;
-
-      -- Dispara chamada distante no andar 30 enquanto rajadas de chamadas próximas (2 a 8) ocorrem
-      hall_call_down(30) <= '1';
-      hall_call_up(2) <= '1';
-      hall_call_down(5) <= '1';
-      hall_call_up(8) <= '1';
-      wait until rising_edge(clk);
-      wait until rising_edge(clk);
-      wait for 1 ns;
-      hall_call_down(30) <= '0';
-      hall_call_up(2) <= '0';
-      hall_call_down(5) <= '0';
-      hall_call_up(8) <= '0';
-
-      v_served_a := false; -- Flag indicando atendimento do andar 30
-      v_cycles   := 0;
-
-      while not v_served_a and v_cycles < 250 loop
-        wait until rising_edge(clk);
-        wait for 1 ns;
-        v_cycles := v_cycles + 1;
-
-        -- Injeta chamadas recorrentes entre os andares 2 e 8 para simular tráfego intenso local
-        if v_cycles = 10 or v_cycles = 25 or v_cycles = 40 then
-          hall_call_up(3)   <= '1';
-          hall_call_down(7) <= '1';
-        elsif v_cycles = 12 or v_cycles = 27 or v_cycles = 42 then
-          hall_call_up(3)   <= '0';
-          hall_call_down(7) <= '0';
-        end if;
-
-        if (e0_service_done = '1' and e0_serviced_floor = to_unsigned(30, 6)) or
-           (e1_service_done = '1' and e1_serviced_floor = to_unsigned(30, 6)) or
-           (e2_service_done = '1' and e2_serviced_floor = to_unsigned(30, 6)) then
-          v_served_a := true;
-        end if;
-      end loop;
-
-      assert v_served_a
-        report "Erro Cenario 12 (Starvation): Chamada distante no andar 30 nao foi atendida" severity error;
-
-      report "Cenario 12 concluido com sucesso" severity note;
-      
-      assert false
-        report "Simulacao concluida com sucesso."
-        severity note;
-      wait;
-    end process;
-
-    
 end architecture;

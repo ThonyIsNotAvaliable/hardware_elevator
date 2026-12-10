@@ -29,9 +29,8 @@ entity scheduler_datapath is
     e2_pending_requests : in request_vector_t;
 
     -- Done de todos os elevadores
-    e0_service_done : in std_logic;
-    e1_service_done : in std_logic;
-    e2_service_done : in std_logic;
+    e0_served_up, e1_served_up, e2_served_up : in std_logic;
+    e0_served_down, e1_served_down, e2_served_down : in std_logic;
     e0_serviced_floor : in unsigned(5 downto 0);
     e1_serviced_floor : in unsigned(5 downto 0);
     e2_serviced_floor : in unsigned(5 downto 0);
@@ -84,6 +83,23 @@ begin
 
     variable v_pending_down : request_vector_t;
     variable v_assigned_down : request_vector_t;
+
+  variable v_owner_up, v_owner_down : owner_t(32 downto 0);
+
+    procedure baixa(up, down : std_logic; floor : unsigned(5 downto 0);
+                    id : unsigned(1 downto 0)) is
+      variable f : integer range 0 to 63;
+    begin
+      f := to_integer(floor);
+      if f <= 32 then
+        if up = '1' and v_owner_up(f) = id then
+          v_assigned_up(f) := '0';
+        end if;
+        if down = '1' and v_owner_down(f) = id then
+          v_assigned_down(f) := '0';
+        end if;
+      end if;
+    end procedure;
     
   begin
     if rising_edge(clk) then
@@ -105,45 +121,8 @@ begin
         v_pending_down  := reg_pending_down;
         v_assigned_up   := reg_assigned_up;
         v_assigned_down := reg_assigned_down;
-
-        -- Baixa as chamadas confirmadas pelo elevador responsável.
-        if clear_serviced = '1' then
-          if e0_service_done = '1' then
-            v_srv_idx := to_integer(e0_serviced_floor);
-            if v_srv_idx <= 32 then
-              if v_assigned_up(v_srv_idx) = '1' and owner_up(v_srv_idx) = "00" then
-                v_assigned_up(v_srv_idx) := '0';
-              end if;
-              if v_assigned_down(v_srv_idx) = '1' and owner_down(v_srv_idx) = "00" then
-                v_assigned_down(v_srv_idx) := '0';
-              end if;
-            end if;
-          end if;
-
-          if e1_service_done = '1' then
-            v_srv_idx := to_integer(e1_serviced_floor);
-            if v_srv_idx <= 32 then
-              if v_assigned_up(v_srv_idx) = '1' and owner_up(v_srv_idx) = "01" then
-                v_assigned_up(v_srv_idx) := '0';
-              end if;
-              if v_assigned_down(v_srv_idx) = '1' and owner_down(v_srv_idx) = "01" then
-                v_assigned_down(v_srv_idx) := '0';
-              end if;
-            end if;
-          end if;
-
-          if e2_service_done = '1' then
-            v_srv_idx := to_integer(e2_serviced_floor);
-            if v_srv_idx <= 32 then
-              if v_assigned_up(v_srv_idx) = '1' and owner_up(v_srv_idx) = "10" then
-                v_assigned_up(v_srv_idx) := '0';
-              end if;
-              if v_assigned_down(v_srv_idx) = '1' and owner_down(v_srv_idx) = "10" then
-                v_assigned_down(v_srv_idx) := '0';
-              end if;
-            end if;
-          end if;
-        end if;
+        v_owner_up := owner_up; 
+        v_owner_down := owner_down;
 
         --Move os pendentes para a atribuida e então grava o dono.
         if commit_dispatch = '1' then
@@ -153,18 +132,23 @@ begin
             if sig_cand_dir = DIR_UP then
               v_pending_up(v_floor_idx) := '0';
               v_assigned_up(v_floor_idx) := '1';
-              owner_up(v_floor_idx) <= sig_best_elevator;
+              v_owner_up(v_floor_idx) := sig_best_elevator;
               age_up(v_floor_idx) <= to_unsigned(0, 5);
 
             elsif sig_cand_dir = DIR_DOWN then
               v_pending_down(v_floor_idx) := '0';
               v_assigned_down(v_floor_idx) := '1';
-              owner_down(v_floor_idx) <= sig_best_elevator;
+              v_owner_down(v_floor_idx) := sig_best_elevator;
               age_down(v_floor_idx) <= to_unsigned(0, 5);
             end if;
           end if;
         end if;
         
+        if clear_serviced = '1' then
+          baixa(e0_served_up, e0_served_down, e0_serviced_floor, "00");
+          baixa(e1_served_up, e1_served_down, e1_serviced_floor, "01");
+          baixa(e2_served_up, e2_served_down, e2_serviced_floor, "10");
+        end if;
       
         if capture_calls = '1' then
           v_pending_up(32) := '0';
@@ -209,6 +193,8 @@ begin
         reg_pending_down <= v_pending_down;
         reg_assigned_up <= v_assigned_up;
         reg_assigned_down <= v_assigned_down;
+        owner_up <= v_owner_up;
+        owner_down <= v_owner_down;
                      
       end if;
     end if;
@@ -275,7 +261,8 @@ begin
     sig_cand_floor, sig_cand_dir,
     e0_floor, e1_floor, e2_floor,
     e0_direction, e1_direction, e2_direction,
-    e0_state, e1_state, e2_state
+    e0_state, e1_state, e2_state,
+    e0_pending_requests, e1_pending_requests, e2_pending_requests
   )
     variable v_dist0, v_dist1, v_dist2 : unsigned(5 downto 0);
     variable v_class0, v_class1, v_class2 : unsigned(1 downto 0);
@@ -329,15 +316,18 @@ begin
     -- Classificação de prioridade:
     -- 00 = parado no mesmo andar
     -- 01 = mesmo movimento da chamada
-    -- 10 = outros casos
+    -- 10 = livre
+    -- 11 = outros casos
     if e0_floor = sig_cand_floor and
        (e0_state = IDLE or e0_state = DOOR_OPENING or e0_state = DOOR_OPEN or e0_state = DOOR_CLOSING) then
       v_class0 := "00";
     elsif (sig_cand_dir = DIR_UP and e0_direction = DIR_UP and e0_floor <= sig_cand_floor) or
           (sig_cand_dir = DIR_DOWN and e0_direction = DIR_DOWN and e0_floor >= sig_cand_floor) then
       v_class0 := "01";
-    else
+    elsif unsigned(e0_pending_requests) = 0 then
       v_class0 := "10";
+    else
+      v_class0 := "11";
     end if;
 
     if e1_floor = sig_cand_floor and
@@ -346,8 +336,10 @@ begin
     elsif (sig_cand_dir = DIR_UP and e1_direction = DIR_UP and e1_floor <= sig_cand_floor) or
           (sig_cand_dir = DIR_DOWN and e1_direction = DIR_DOWN and e1_floor >= sig_cand_floor) then
       v_class1 := "01";
-    else
+    elsif unsigned(e1_pending_requests) = 0 then
       v_class1 := "10";
+    else
+      v_class1 := "11";
     end if;
 
     if e2_floor = sig_cand_floor and
@@ -356,8 +348,10 @@ begin
     elsif (sig_cand_dir = DIR_UP and e2_direction = DIR_UP and e2_floor <= sig_cand_floor) or
           (sig_cand_dir = DIR_DOWN and e2_direction = DIR_DOWN and e2_floor >= sig_cand_floor) then
       v_class2 := "01";
-    else
+    elsif unsigned(e2_pending_requests) = 0 then
       v_class2 := "10";
+    else
+      v_class2 := "11";
     end if;
 
     -- Cálculo de custo

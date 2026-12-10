@@ -60,6 +60,8 @@ architecture structural of building_controller is
     signal sig_e0_pending, sig_e1_pending, sig_e2_pending : request_vector_t;
     signal sig_e0_service_done, sig_e1_service_done, sig_e2_service_done : std_logic;
     signal sig_e0_serviced_floor, sig_e1_serviced_floor, sig_e2_serviced_floor : unsigned(5 downto 0);
+    signal sig_e0_up, sig_e1_up, sig_e2_up : std_logic;
+    signal sig_e0_down, sig_e1_down, sig_e2_down : std_logic;
 
 begin
   e0_floor <= sig_e0_floor;
@@ -103,6 +105,12 @@ begin
     e0_pending => sig_e0_pending,
     e1_pending => sig_e1_pending,
     e2_pending => sig_e2_pending,
+    e0_served_up => sig_e0_up,
+    e0_served_down => sig_e0_down,
+    e1_served_up => sig_e1_up,
+    e1_served_down => sig_e1_down,
+    e2_served_up => sig_e2_up,
+    e2_served_down => sig_e2_down,
     e0_assign_valid => sig_e0_assign_valid,
     e1_assign_valid => sig_e1_assign_valid,
     e2_assign_valid => sig_e2_assign_valid,
@@ -124,7 +132,9 @@ begin
     current_state => sig_e0_state,
     pending_requests => sig_e0_pending,
     service_done => sig_e0_service_done,
-    serviced_floor => sig_e0_serviced_floor 
+    serviced_floor => sig_e0_serviced_floor,
+    served_up => sig_e0_up,
+    served_down => sig_e0_down
   );
 
   elevator1 : entity work.elevator_controller
@@ -141,7 +151,9 @@ begin
     current_state => sig_e1_state,
     pending_requests => sig_e1_pending,
     service_done => sig_e1_service_done,
-    serviced_floor => sig_e1_serviced_floor 
+    serviced_floor => sig_e1_serviced_floor,
+    served_up => sig_e1_up,
+    served_down => sig_e1_down
   );
 
   elevator2 : entity work.elevator_controller
@@ -158,9 +170,9 @@ begin
     current_state => sig_e2_state,
     pending_requests => sig_e2_pending,
     service_done => sig_e2_service_done,
-    serviced_floor => sig_e2_serviced_floor 
+    serviced_floor => sig_e2_serviced_floor,
+    served_up => sig_e2_up,
+    served_down => sig_e2_down
   );
-  
-  
   
 end architecture;

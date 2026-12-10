@@ -37,7 +37,9 @@ port (
   door_timer_done : out std_logic;
   invalid_local_request: out std_logic;
   invalid_global_request : out std_logic;
-  pending_requests : out request_vector_t
+  pending_requests : out request_vector_t;
+  served_up : out std_logic;
+  served_down : out std_logic
 );
 end entity;
 
@@ -124,6 +126,11 @@ begin
 
 
   --Combinacional
+  
+  served_up <= '1' when clear_current_request = '1' and
+      (reg_direction /= DIR_DOWN or sig_req_below = '0') else '0';
+  served_down <= '1' when clear_current_request = '1' and
+      (reg_direction /= DIR_UP or sig_req_above = '0') else '0';
 
   sig_all_requests <= reg_local_req or reg_ext_up or reg_ext_down;
 

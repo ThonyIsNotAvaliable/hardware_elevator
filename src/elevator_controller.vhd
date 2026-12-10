@@ -21,7 +21,9 @@ entity elevator_controller is
     current_state : out elevator_state_t;
     pending_requests : out request_vector_t;
     service_done : out std_logic;
-    serviced_floor : out unsigned(5 downto 0)
+    serviced_floor : out unsigned(5 downto 0);
+    served_up : out std_logic;
+    served_down : out std_logic
   );
 end entity;
 
@@ -115,7 +117,9 @@ begin
     door_timer_done => door_timer_done,
     invalid_local_request => inv_local_sig,
     invalid_global_request => inv_global_sig,
-    pending_requests => pending_requests
+    pending_requests => pending_requests,
+    served_up => served_up, 
+    served_down => served_down
   );
 
   
