@@ -1,0 +1,12 @@
+tb/tb_elevator_controller.vhd:70:7:@0ms:(report note): Testando Cenario 1 (Inicializacao)
+tb/tb_elevator_controller.vhd:100:7:@46ns:(report note): Simulacao do Cenario 1 concluida sem erros.
+tb/tb_elevator_controller.vhd:102:7:@46ns:(report note): Testando Cenario 2 (Atendimento Simples e Portas)
+tb/tb_elevator_controller.vhd:169:7:@266ns:(report note): Simulacao do Cenario 2 concluida sem erros.
+tb/tb_elevator_controller.vhd:171:7:@266ns:(report note): Testando Cenario 3 (Politica SCAN Local)
+tb/tb_elevator_controller.vhd:257:7:@806ns:(report note): Simulacao do Cenario 3 concluida sem erros.
+tb/tb_elevator_controller.vhd:259:7:@806ns:(report note): Testando Cenario 4 (Chamadas Externas e Filtro de Direcao)
+tb/tb_elevator_controller.vhd:335:7:@1366ns:(report note): Simulacao do Cenario 4 concluida sem erros.
+tb/tb_elevator_controller.vhd:337:7:@1366ns:(report note): Testando Cenario 5 (Limites e Entradas Invalidas)
+tb/tb_elevator_controller.vhd:421:7:@2266ns:(report note): Simulacao do Cenario 5 concluida sem erros.
+tb/tb_elevator_controller.vhd:423:7:@2266ns:(assertion note): Simulacao concluida com sucesso.
+ghdl:info: simulation stopped by --stop-time @10us
