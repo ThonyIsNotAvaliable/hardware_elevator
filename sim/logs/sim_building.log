@@ -1,26 +1,14 @@
-tb/tb_building_controller.vhd:108:7:@0ms:(report note): Testando cenário 1
-tb/tb_building_controller.vhd:169:7:@46ns:(report note): Simulação do Cenario 1 concluída sem erros.
-tb/tb_building_controller.vhd:171:7:@46ns:(report note): Testando Cenario 2
-tb/tb_building_controller.vhd:242:7:@266ns:(report note): Simulação do Cenario 2 concluída sem erros.
-tb/tb_building_controller.vhd:244:7:@266ns:(report note): Testando Cenario 3
-tb/tb_building_controller.vhd:313:7:@726ns:(report note): Simulação do Cenario 3 concluida sem erros
-tb/tb_building_controller.vhd:315:7:@726ns:(report note): Testando Cenario 4
-tb/tb_building_controller.vhd:398:7:@1366ns:(report note): Cenario 4 concluido com sucesso
-tb/tb_building_controller.vhd:400:7:@1366ns:(report note): Testando Cenario 5
-tb/tb_building_controller.vhd:455:7:@1776ns:(report note): Cenario 5 concluido com sucesso
-tb/tb_building_controller.vhd:457:7:@1776ns:(report note): Testando Cenario 6
-tb/tb_building_controller.vhd:520:7:@2496ns:(report note): Cenario 6 concluido com sucesso.
-tb/tb_building_controller.vhd:522:7:@2496ns:(report note): Testando Cenario 7
-tb/tb_building_controller.vhd:609:7:@3336ns:(report note): Cenario 7 concluido com sucesso
-tb/tb_building_controller.vhd:611:7:@3336ns:(report note): Testando Cenario 8
-tb/tb_building_controller.vhd:690:7:@3946ns:(report note): Cenario 8 concluido com sucesso.
-tb/tb_building_controller.vhd:692:7:@3946ns:(report note): Testando Cenario 9
-tb/tb_building_controller.vhd:774:7:@4616ns:(report note): Cenario 9 concluido com sucesso
-tb/tb_building_controller.vhd:776:7:@4616ns:(report note): Testando Cenario 10
-tb/tb_building_controller.vhd:857:7:@5556ns:(report note): Cenario 10 concluido com sucesso
-tb/tb_building_controller.vhd:859:7:@5556ns:(report note): Testando Cenario 11
-tb/tb_building_controller.vhd:921:7:@6146ns:(report note): Cenario 11 concluido com sucesso
-tb/tb_building_controller.vhd:924:7:@6146ns:(report note): Testando Cenario 12
-tb/tb_building_controller.vhd:973:7:@6666ns:(report note): Cenario 12 concluido com sucesso
-tb/tb_building_controller.vhd:975:7:@6666ns:(assertion note): Simulacao concluida com sucesso.
-ghdl:info: simulation stopped by --stop-time @15us
+../tb/tb_building_controller.vhd:207:7:@0ms:(report note): === Iniciando Cenario 1 - Inicializacao ===
+../tb/tb_building_controller.vhd:207:7:@36ns:(report note): === Iniciando Cenario 2 - Solicitacao local simples ===
+../tb/tb_building_controller.vhd:207:7:@266ns:(report note): === Iniciando Cenario 3 - Multiplas solicitacoes locais ===
+../tb/tb_building_controller.vhd:207:7:@1576ns:(report note): === Iniciando Cenario 4 - Solicitacoes em direcoes opostas ===
+../tb/tb_building_controller.vhd:207:7:@2206ns:(report note): === Iniciando Cenario 5 - Chamada global no mesmo andar ===
+../tb/tb_building_controller.vhd:207:7:@2716ns:(report note): === Iniciando Cenario 6 - Escolha por proximidade ===
+../tb/tb_building_controller.vhd:207:7:@3276ns:(report note): === Iniciando Cenario 7 - Escolha por direcao ===
+../tb/tb_building_controller.vhd:207:7:@4026ns:(report note): === Iniciando Cenario 8 - Chamadas concorrentes ===
+../tb/tb_building_controller.vhd:207:7:@4506ns:(report note): === Iniciando Cenario 9 - Empate entre elevadores ===
+../tb/tb_building_controller.vhd:207:7:@5026ns:(report note): === Iniciando Cenario 10 - Limites de andar ===
+../tb/tb_building_controller.vhd:207:7:@6286ns:(report note): === Iniciando Cenario 11 - Sobrecarga de solicitacoes ===
+../tb/tb_building_controller.vhd:207:7:@6786ns:(report note): === Iniciando Cenario 12 - Ausencia de starvation ===
+../tb/tb_building_controller.vhd:539:5:@8226ns:(report note): Total de erros: 0 | Total de avisos: 0
+../tb/tb_building_controller.vhd:542:7:@8226ns:(report note): RESULTADO FINAL: APROVADO

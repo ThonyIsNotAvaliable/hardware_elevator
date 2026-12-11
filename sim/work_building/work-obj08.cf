@@ -1,0 +1,27 @@
+v 4
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../src/building_controller.vhd" "e8fa647f6b51a9d558f5b9d2fc42d8b81734d967" "20261211121522.631":
+  entity building_controller at 1( 0) + 0 on 41;
+  architecture structural of building_controller at 50( 1333) + 0 on 42;
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../src/scheduler_control_unit.vhd" "7789663066e411caeb71c46fde9998f20be4afd6" "20261211121522.613":
+  entity scheduler_control_unit at 1( 0) + 0 on 37;
+  architecture behavioral of scheduler_control_unit at 29( 822) + 0 on 38;
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../src/elevator_controller.vhd" "492adabadd495eb647c6b6f604795d117375bb7d" "20261211121522.597":
+  entity elevator_controller at 1( 0) + 0 on 33;
+  architecture structural of elevator_controller at 30( 753) + 0 on 34;
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../src/elevator_datapath.vhd" "d5da6b4b23b57a0f5e5a00e41dd402e8607b696a" "20261211121522.581":
+  entity elevator_datapath at 1( 0) + 0 on 29;
+  architecture behavioral of elevator_datapath at 47( 1231) + 0 on 30;
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../src/elevator_pkg.vhd" "12f5470d27da8d332358d4ab2386f1c134b48a07" "20261211121522.572":
+  package elevator_pkg at 1( 0) + 0 on 28;
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../src/elevator_control_unit.vhd" "6ef294aa9ddad1e65a56d7c35ed065db1173c52e" "20261211121522.589":
+  entity elevator_control_unit at 1( 0) + 0 on 31;
+  architecture behavioral of elevator_control_unit at 41( 1124) + 0 on 32;
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../src/scheduler_datapath.vhd" "6fc618047616299272ce116b0453f321ae236ee1" "20261211121522.605":
+  entity scheduler_datapath at 1( 0) + 0 on 35;
+  architecture behavioral of scheduler_datapath at 56( 1650) + 0 on 36;
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../src/global_scheduler.vhd" "273559c5b845e7437dd16d8a9301b3027ac73fee" "20261211121522.622":
+  entity global_scheduler at 1( 0) + 0 on 39;
+  architecture structural of global_scheduler at 41( 1155) + 0 on 40;
+file "/home/anthony/projects/vhdl/proj_elevador/sim/" "../tb/tb_building_controller.vhd" "49eb7b3765b3b5c574d5d887e5297f114fc56d35" "20261211121522.640":
+  entity tb_building_controller at 1( 0) + 0 on 43;
+  architecture sim of tb_building_controller at 9( 143) + 0 on 44;
