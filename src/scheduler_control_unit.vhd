@@ -5,20 +5,28 @@ use ieee.numeric_std.all;
 
 use work.elevator_pkg.all;
  
+-------------------------------------------------------------------------------
+-- Módulo: scheduler_control_unit (Parte de Controle - PC do Escalonador) FSM
+-- de dois estados (EVALUATE e DISPATCH) que coordena quando uma chamada
+-- externa selecionada pela PO deve ser efetivamente despachada a uma cabine.
+-------------------------------------------------------------------------------
 
 entity scheduler_control_unit is
   port(
     clk : in std_logic; 
     rst : in std_logic;
+
     -- Sinais de status vindos da PO (scheduler_datapath):
-    has_pending_call : in std_logic;
+    has_pending_call       : in std_logic;
     any_elevator_available : in std_logic;
     best_elevator : in unsigned(1 downto 0); --  00=E0 01=E1 10=E2
+
     -- Sinais de controle enviados para a PO:
     capture_calls          : out std_logic;
     clear_serviced         : out std_logic;
     age_increment          : out std_logic;
     commit_dispatch        : out std_logic;
+    
     -- Pulsos de validação enviados aos elevadores:
     e0_assigned_valid      : out std_logic;
     e1_assigned_valid      : out std_logic;
@@ -30,6 +38,7 @@ architecture behavioral of scheduler_control_unit is
   signal reg_state, next_state : scheduler_state_t;
   
 begin
+  -- (Sequencial) Atualização síncrona do estado da FSM
   process(clk)
   begin
     if rising_edge(clk) then
@@ -41,6 +50,7 @@ begin
     end if;
   end process;
 
+  -- (Combinacional) Lógica de próximo estado
   process(reg_state, has_pending_call, any_elevator_available)
   begin
     next_state <= reg_state;
@@ -61,23 +71,26 @@ begin
     end case;
   end process;
 
+  -- (Combinacional) Geração dos sinais de controle e despacho
   process(reg_state, best_elevator)
   begin
-    commit_dispatch <= '0';
+    commit_dispatch   <= '0';
     e0_assigned_valid <= '0';
     e1_assigned_valid <= '0';
     e2_assigned_valid <= '0';
 
-    capture_calls <= '1';
+    -- Mantidos sempre ativos para garantir que novas chamadas, confirmações
+    -- de atendimento e contadores de idade (anti-starvation) não sejam
+    -- perdidos durante o ciclo de DISPATCH.
+    capture_calls  <= '1';
     clear_serviced <= '1';
-    age_increment <= '1'; 
+    age_increment  <= '1';
 
     case reg_state is
       when EVALUATE =>
         null;
         
       when DISPATCH =>
-        
         commit_dispatch <= '1';
         
         case best_elevator is
@@ -96,6 +109,5 @@ begin
     end case;
     
   end process;
-
 
 end architecture;

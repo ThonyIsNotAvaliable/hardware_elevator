@@ -5,86 +5,103 @@ use ieee.numeric_std.all;
 
 use work.elevator_pkg.all;
 
+-----------------------------------------------------------------------------
+-- Módulo: scheduler_datapath (PO do Escalonador Global)
+-- Gerencia os registradores de chamadas externas (pendentes e atribuídas),
+-- controle de posse, contadores anti-starvation, seleção da próxima chamada
+-- chamada e cálculo de custo/desempate entre E0, E1 e E2.
+-----------------------------------------------------------------------------
+
 entity scheduler_datapath is
   port (
     clk : in std_logic;
     rst : in std_logic;
 
-    -- Chamadas dos andares (0 a 32)
-    hall_call_up : in request_vector_t;
+    -- Chamadas externas dos andares (0 a 32)
+    hall_call_up   : in request_vector_t;
     hall_call_down : in request_vector_t;
 
     -- Dados recebidos dos 3 elevadores
-    e0_floor : in unsigned(5 downto 0);
-    e1_floor : in unsigned(5 downto 0);
-    e2_floor : in unsigned(5 downto 0);
-    e0_direction : in direction_t;
-    e1_direction : in direction_t;
-    e2_direction : in direction_t;
-    e0_state : in elevator_state_t;
-    e1_state : in elevator_state_t;
-    e2_state : in elevator_state_t;
+    e0_floor            : in unsigned(5 downto 0);
+    e1_floor            : in unsigned(5 downto 0);
+    e2_floor            : in unsigned(5 downto 0);
+    e0_direction        : in direction_t;
+    e1_direction        : in direction_t;
+    e2_direction        : in direction_t;
+    e0_state            : in elevator_state_t;
+    e1_state            : in elevator_state_t;
+    e2_state            : in elevator_state_t;
     e0_pending_requests : in request_vector_t;
     e1_pending_requests : in request_vector_t;
     e2_pending_requests : in request_vector_t;
 
-    -- Done de todos os elevadores
-    e0_served_up, e1_served_up, e2_served_up : in std_logic;
-    e0_served_down, e1_served_down, e2_served_down : in std_logic;
+    -- Confirmação de atendimento de cada elevador
+    e0_served_up      : in std_logic;
+    e1_served_up      : in std_logic;
+    e2_served_up      : in std_logic;
+    e0_served_down    : in std_logic;
+    e1_served_down    : in std_logic;
+    e2_served_down    : in std_logic;
     e0_serviced_floor : in unsigned(5 downto 0);
     e1_serviced_floor : in unsigned(5 downto 0);
     e2_serviced_floor : in unsigned(5 downto 0);
 
     -- Sinais vindos da PC
-    capture_calls : in std_logic;
-    clear_serviced : in std_logic;
-    age_increment : in std_logic;
+    capture_calls   : in std_logic;
+    clear_serviced  : in std_logic;
+    age_increment   : in std_logic;
     commit_dispatch : in std_logic;
 
     -- Sinais enviados para a PC
-    has_pending_call : out std_logic;
+    has_pending_call       : out std_logic;
     any_elevator_available : out std_logic;
-    starvation_alert : out std_logic;
+    starvation_alert       : out std_logic;
     best_elevator : out unsigned(1 downto 0); -- 00=E0, 01=E1, 10=E2
 
-    -- Dados da chamada selecionada
+    -- Dados da chamada candidata selecionada para despacho
     cand_floor : out unsigned(5 downto 0);
-    cand_dir : out direction_t
+    cand_dir   : out direction_t
   );
 end entity;
 
-architecture behavioral of scheduler_datapath is 
+architecture behavioral of scheduler_datapath is
+  -- Limite de ciclos em espera antes de a chamada ganhar prioridade máxima
   constant STARVATION_LIMIT : unsigned(4 downto 0) := to_unsigned(24, 5);
-  constant MAX_COST : unsigned(7 downto 0) := (others => '1');
 
-  signal reg_pending_up, reg_pending_down, reg_assigned_up, reg_assigned_down : request_vector_t := (others => '0');
+  constant MAX_COST         : unsigned(7 downto 0) := (others => '1');
+
+  -- Separação explícita entre chamadas pendentes e chamadas já atribuídas.
+  signal reg_pending_up, reg_pending_down   : request_vector_t := (others => '0');
+  signal reg_assigned_up, reg_assigned_down : request_vector_t := (others => '0');
+
+  -- Registra qual elevador ("00", "01" ou "10") é o dono de cada chamada atribuída
   signal owner_up, owner_down : owner_t(32 downto 0);
   
+  -- Contadores de idade (5 bits) para detectar e evitar starvation por andar
   signal age_up, age_down : age_t(32 downto 0);
 
-  signal sig_cand_dir : direction_t;
-  signal sig_cand_floor: unsigned(5 downto 0);
+  signal sig_cand_dir      : direction_t;
+  signal sig_cand_floor    : unsigned(5 downto 0);
   signal sig_best_elevator : unsigned(1 downto 0);
-  signal sig_starvation : std_logic;
+  signal sig_starvation    : std_logic;
   
 begin
-  cand_floor <= sig_cand_floor;
-  cand_dir <= sig_cand_dir;
-  best_elevator <= sig_best_elevator;
+  cand_floor       <= sig_cand_floor;
+  cand_dir         <= sig_cand_dir;
+  best_elevator    <= sig_best_elevator;
   starvation_alert <= sig_starvation;
 
-
+  -- (Síncrono) Ciclo de vida das chamadas
   process(clk)
     variable v_floor_idx : integer range 0 to 63;
-    variable v_srv_idx : integer range 0 to 63;
+    variable v_srv_idx   : integer range 0 to 63;
     
-    variable v_pending_up : request_vector_t;
-    variable v_assigned_up : request_vector_t;
-
-    variable v_pending_down : request_vector_t;
+    variable v_pending_up    : request_vector_t;
+    variable v_assigned_up   : request_vector_t;
+    variable v_pending_down  : request_vector_t;
     variable v_assigned_down : request_vector_t;
 
-  variable v_owner_up, v_owner_down : owner_t(32 downto 0);
+    variable v_owner_up, v_owner_down : owner_t(32 downto 0);
 
     procedure baixa(up, down : std_logic; floor : unsigned(5 downto 0);
                     id : unsigned(1 downto 0)) is
@@ -104,27 +121,25 @@ begin
   begin
     if rising_edge(clk) then
       if rst = '1' then
-        reg_pending_up <= (others => '0');
-        reg_pending_down <= (others => '0');
-
-        reg_assigned_up <= (others => '0');
+        reg_pending_up    <= (others => '0');
+        reg_pending_down  <= (others => '0');
+        reg_assigned_up   <= (others => '0');
         reg_assigned_down <= (others => '0');
 
-        owner_up <= (others => to_unsigned(0, 2));
+        owner_up   <= (others => to_unsigned(0, 2));
         owner_down <= (others => to_unsigned(0, 2));
-
-        age_up <= (others => to_unsigned(0, 5));
-        age_down <= (others => to_unsigned(0, 5));
+        age_up     <= (others => to_unsigned(0, 5));
+        age_down   <= (others => to_unsigned(0, 5));
                 
       else
         v_pending_up    := reg_pending_up;
         v_pending_down  := reg_pending_down;
         v_assigned_up   := reg_assigned_up;
         v_assigned_down := reg_assigned_down;
-        v_owner_up := owner_up; 
-        v_owner_down := owner_down;
+        v_owner_up      := owner_up; 
+        v_owner_down    := owner_down;
 
-        --Move os pendentes para a atribuida e então grava o dono.
+        -- Move os pendentes para a atribuida e então grava o dono.
         if commit_dispatch = '1' then
           v_floor_idx := to_integer(sig_cand_floor);
 
@@ -144,12 +159,14 @@ begin
           end if;
         end if;
         
+        -- Baixa das chamadas atendidas.
         if clear_serviced = '1' then
           baixa(e0_served_up, e0_served_down, e0_serviced_floor, "00");
           baixa(e1_served_up, e1_served_down, e1_serviced_floor, "01");
           baixa(e2_served_up, e2_served_down, e2_serviced_floor, "10");
         end if;
       
+        -- Captura de novas chamadas externas.
         if capture_calls = '1' then
           v_pending_up(32) := '0';
           for i in 31 downto 0 loop
@@ -167,7 +184,7 @@ begin
         end if;
 
         
-        --Aqui o contador de idade é incrementado
+        -- Atualização dos contadoes de idade (satura em 31 enquanto pendente)
         if age_increment = '1' then
           for i in 32 downto 0 loop
             if v_pending_up(i) = '1' then
@@ -188,75 +205,72 @@ begin
           end loop;
         end if;
 
-        --Aqui usamos as variáveis para atualizar os registros
-        reg_pending_up <= v_pending_up;
-        reg_pending_down <= v_pending_down;
-        reg_assigned_up <= v_assigned_up;
+        -- Gravação final nos registradores físicos
+        reg_pending_up    <= v_pending_up;
+        reg_pending_down  <= v_pending_down;
+        reg_assigned_up   <= v_assigned_up;
         reg_assigned_down <= v_assigned_down;
-        owner_up <= v_owner_up;
-        owner_down <= v_owner_down;
+        owner_up          <= v_owner_up;
+        owner_down        <= v_owner_down;
                      
       end if;
     end if;
   end process;
 
-  -- Processo de seleção de chamada.
-
+  -- (Combinacional) Processo de seleção de chamada.
   process(reg_pending_up, reg_pending_down, age_up, age_down)
-    variable v_found : std_logic;
+    variable v_found      : std_logic;
     variable v_starvation : std_logic;
-    variable v_sel_floor : unsigned(5 downto 0);
-    variable v_sel_dir : direction_t;
+    variable v_sel_floor  : unsigned(5 downto 0);
+    variable v_sel_dir    : direction_t;
   begin
-    v_found := '0';
+    v_found      := '0';
     v_starvation := '0';
-    v_sel_floor := (others => '0');
-    v_sel_dir := DIR_IDLE;
+    v_sel_floor  := (others => '0');
+    v_sel_dir    := DIR_IDLE;
 
-    -- Aplicação da política anti-starvation, priorizando as chamadas que atingiram oi limite
-
+    -- Aplicação da política anti-starvation, priorizando as chamadas que atingiram o limite
     for i in 0 to 32 loop
       if v_found = '0' then
         if reg_pending_up(i) = '1' and age_up(i) >= STARVATION_LIMIT then
-          v_found := '1';
+          v_found      := '1';
           v_starvation := '1';
-          v_sel_floor := to_unsigned(i, 6);
-          v_sel_dir := DIR_UP;
-
+          v_sel_floor  := to_unsigned(i, 6);
+          v_sel_dir    := DIR_UP;
         elsif reg_pending_down(i) = '1' and age_down(i) >= STARVATION_LIMIT then
-          v_found := '1';
+          v_found      := '1';
           v_starvation := '1';
-          v_sel_floor := to_unsigned(i, 6);
-          v_sel_dir := DIR_DOWN;
+          v_sel_floor  := to_unsigned(i, 6);
+          v_sel_dir    := DIR_DOWN;
         end if;
       end if;
     end loop;
 
 
-    -- Buscando resto das chamadas
+    -- Busca padrão caso nenhuma chamada esteja em starvation
     if v_found = '0' then
       for i in 0 to 32 loop
         if v_found = '0' then
           if reg_pending_up(i) = '1' then
-            v_found := '1';
+            v_found     := '1';
             v_sel_floor := to_unsigned(i, 6);
-            v_sel_dir := DIR_UP;
+            v_sel_dir   := DIR_UP;
           elsif reg_pending_down(i) = '1' then
-            v_found := '1';
+            v_found     := '1';
             v_sel_floor := to_unsigned(i, 6);
-            v_sel_dir := DIR_DOWN;
+            v_sel_dir   := DIR_DOWN;
           end if;
         end if;
       end loop;
     end if;
 
     has_pending_call <= v_found;
-    sig_starvation <= v_starvation;
-    sig_cand_floor <= v_sel_floor;
-    sig_cand_dir <= v_sel_dir;
-    
+    sig_starvation   <= v_starvation;
+    sig_cand_floor   <= v_sel_floor;
+    sig_cand_dir     <= v_sel_dir;
   end process;
 
+  -- (Combinacional) Avaliação de custoo e arbitragem entre cabines.
   process(
     sig_cand_floor, sig_cand_dir,
     e0_floor, e1_floor, e2_floor,
@@ -264,13 +278,14 @@ begin
     e0_state, e1_state, e2_state,
     e0_pending_requests, e1_pending_requests, e2_pending_requests
   )
-    variable v_dist0, v_dist1, v_dist2 : unsigned(5 downto 0);
+    variable v_dist0, v_dist1, v_dist2    : unsigned(5 downto 0);
     variable v_class0, v_class1, v_class2 : unsigned(1 downto 0);
-    variable v_cost0, v_cost1, v_cost2 : unsigned(7 downto 0);
-    variable v_min_cost : unsigned(7 downto 0);
-    variable v_winner : unsigned(1 downto 0);
+    variable v_cost0, v_cost1, v_cost2    : unsigned(7 downto 0);
+    variable v_min_cost                   : unsigned(7 downto 0);
+    variable v_winner                     : unsigned(1 downto 0);
     variable v_avail0, v_avail1, v_avail2 : std_logic;
   begin
+    -- Verifica disponibilidade (elevadores em OUT_OF_SERVICE são bloqueados)
     if e0_state /= OUT_OF_SERVICE then
       v_avail0 := '1';
     else
@@ -354,7 +369,7 @@ begin
       v_class2 := "11";
     end if;
 
-    -- Cálculo de custo
+    -- Cálculo de custo final
     if v_avail0 = '1' then
       v_cost0 := v_class0 & v_dist0;
     else
@@ -373,7 +388,7 @@ begin
       v_cost2 := MAX_COST;
     end if;
     
-    -- Desempate onde o e0 tem prioridade sobre e1 e este sobre o e2
+    -- Desempate deterministico por menor índice (E0 > E1 > E2)
     v_min_cost := v_cost0;
     v_winner   := "00";
 
@@ -390,8 +405,5 @@ begin
     sig_best_elevator <= v_winner;
   
   end process;
-  
-
-  
 
 end architecture;
