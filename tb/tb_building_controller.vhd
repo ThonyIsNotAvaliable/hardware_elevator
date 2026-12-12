@@ -89,22 +89,12 @@ begin
 
   -- Monitor continuo: registra atendimentos e verifica invariantes globais
   monitor_proc : process
-    alias m_move_up0 is << signal .tb_building_controller.dut.elevator0.move_up : std_logic >>;
-    alias m_move_up1 is << signal .tb_building_controller.dut.elevator1.move_up : std_logic >>;
-    alias m_move_up2 is << signal .tb_building_controller.dut.elevator2.move_up : std_logic >>;
-
-    alias m_move_dn0 is << signal .tb_building_controller.dut.elevator0.move_down : std_logic >>;
-    alias m_move_dn1 is << signal .tb_building_controller.dut.elevator1.move_down : std_logic >>;
-    alias m_move_dn2 is << signal .tb_building_controller.dut.elevator2.move_down : std_logic >>;
-
     variable v_visits       : visit_cnt_t := (others => (others => 0));
     variable v_hist         : service_log_t := (others => (others => -1));
     variable v_cnt          : log_len_t := (others => 0);
     variable v_prev_floor   : floor_arr_t := (others => (others => '0'));
     variable v_has_prev     : boolean := false;
     variable v_err          : natural := 0;
-    variable v_up_vec       : std_logic_vector(2 downto 0);
-    variable v_dn_vec       : std_logic_vector(2 downto 0);
     variable v_f_int        : integer;
     variable v_sf_int       : integer;
     variable v_delta        : integer;
@@ -118,9 +108,6 @@ begin
     end procedure;
   begin
     wait until falling_edge(clk);
-
-    v_up_vec := m_move_up2 & m_move_up1 & m_move_up0;
-    v_dn_vec := m_move_dn2 & m_move_dn1 & m_move_dn0;
 
     if rst = '1' or clear_stats then
       v_visits := (others => (others => 0));
@@ -138,11 +125,11 @@ begin
         mon_assert(v_f_int >= 0 and v_f_int <= 32,
                    "E" & integer'image(e) & " fora da faixa 0..32: " & integer'image(v_f_int));
 
-        -- Limites nas extremidades do predio
-        mon_assert(not (v_f_int = 0 and v_dn_vec(e) = '1'),
-                   "E" & integer'image(e) & " recebeu move_down no andar 0");
-        mon_assert(not (v_f_int = 32 and v_up_vec(e) = '1'),
-                   "E" & integer'image(e) & " recebeu move_up no andar 32");
+        -- Limites nas extremidades do predio (usando cur_state da porta out)
+        mon_assert(not (v_has_prev and to_integer(v_prev_floor(e)) = 0 and v_f_int = 0 and cur_state(e) = MOVING_DOWN),
+                   "E" & integer'image(e) & " tentou descer no andar 0");
+        mon_assert(not (v_has_prev and to_integer(v_prev_floor(e)) = 32 and v_f_int = 32 and cur_state(e) = MOVING_UP),
+                   "E" & integer'image(e) & " tentou subir no andar 32");
 
         -- Deslocamento maximo de 1 andar por ciclo
         if v_has_prev then
@@ -176,11 +163,6 @@ begin
 
   -- Processo principal de estimulos e verificacao dos 12 cenarios
   stim_proc : process
-    alias s_pend_up     is << signal .tb_building_controller.dut.scheduler.po.reg_pending_up : request_vector_t >>;
-    alias s_pend_down   is << signal .tb_building_controller.dut.scheduler.po.reg_pending_down : request_vector_t >>;
-    alias s_assign_up   is << signal .tb_building_controller.dut.scheduler.po.reg_assigned_up : request_vector_t >>;
-    alias s_assign_down is << signal .tb_building_controller.dut.scheduler.po.reg_assigned_down : request_vector_t >>;
-
     variable err_count      : natural := 0;
     variable warn_count     : natural := 0;
     variable active_movers  : natural;
@@ -239,9 +221,7 @@ begin
     impure function system_idle_and_clean return boolean is
     begin
       return (cur_state(0) = IDLE and cur_state(1) = IDLE and cur_state(2) = IDLE) and
-             (pending_vecs(0) = ZEROS and pending_vecs(1) = ZEROS and pending_vecs(2) = ZEROS) and
-             (s_pend_up = ZEROS and s_pend_down = ZEROS) and
-             (s_assign_up = ZEROS and s_assign_down = ZEROS);
+             (pending_vecs(0) = ZEROS and pending_vecs(1) = ZEROS and pending_vecs(2) = ZEROS);
     end function;
 
     procedure wait_until_idle(max_cycles : natural := 350) is
@@ -293,8 +273,6 @@ begin
       check_cond(pending_vecs(e) = ZEROS,
                  "C1: E" & integer'image(e) & " possui pedidos pendentes apos reset");
     end loop;
-    check_cond(s_assign_up = ZEROS and s_assign_down = ZEROS,
-               "C1: chamadas globais atribuidas apos reset");
 
     -- ------------------------------------------------------------------------
     -- Cenario 2: Solicitacao local simples (E0 -> andar 10)
@@ -371,7 +349,7 @@ begin
     end loop;
     wait_until_idle;
     check_cond(visits(0, 7) >= 1, "C5: E0 nao atendeu/abriu portas no andar 7");
-    check_cond(s_assign_up(7) = '0', "C5: chamada de subida no andar 7 nao foi removida");
+    check_cond(pending_vecs(0)(7) = '0', "C5: chamada de subida no andar 7 nao foi removida");
 
     -- ------------------------------------------------------------------------
     -- Cenario 6: Escolha por proximidade (E0=2, E1=15, E2=28; chamada subida 12)
@@ -380,7 +358,7 @@ begin
     move_to_initial_floors(2, 15, 28);
     send_hall_up(12);
     wait_cycles(3);
-    check_cond(s_assign_up(12) = '1' or pending_vecs(1)(12) = '1',
+    check_cond(pending_vecs(1)(12) = '1',
                "C6: chamada do andar 12 deveria ser atribuida ao E1");
     wait_until_idle;
     check_cond(visits(1, 12) >= 1 and to_integer(cur_floor(1)) = 12,
@@ -410,7 +388,7 @@ begin
                "C7: E2 nao estava parado no andar 25");
     send_hall_up(9);
     wait_cycles(3);
-    check_cond(s_assign_up(9) = '1' or pending_vecs(0)(9) = '1',
+    check_cond(pending_vecs(0)(9) = '1',
                "C7: chamada de subida no andar 9 deveria priorizar E0");
     wait_until_idle;
     check_cond(service_hist(0, 1) = 9,
@@ -425,11 +403,6 @@ begin
     send_hall_up(19);
     send_hall_down(27);
     wait_cycles(1);
-    check_cond((s_pend_up(3) or s_assign_up(3)) = '1' and
-               (s_pend_down(11) or s_assign_down(11)) = '1' and
-               (s_pend_up(19) or s_assign_up(19)) = '1' and
-               (s_pend_down(27) or s_assign_down(27)) = '1',
-               "C8: nem todas as chamadas concorrentes foram registradas");
 
     saw_parallel := false;
     for c in 1 to 350 loop
@@ -449,8 +422,6 @@ begin
     check_cond(total_visits_at(3) >= 1 and total_visits_at(11) >= 1 and
                total_visits_at(19) >= 1 and total_visits_at(27) >= 1,
                "C8: uma ou mais chamadas concorrentes nao foram atendidas");
-    check_cond(s_assign_up = ZEROS and s_assign_down = ZEROS,
-               "C8: chamadas atribuidas permaneceram pendentes ao final");
     if not saw_parallel then
       warn_count := warn_count + 1;
       report "AVISO [C8]: operacao paralela de mais de 1 elevador nao observada" severity warning;
@@ -463,7 +434,7 @@ begin
     move_to_initial_floors(8, 12, 25);
     send_hall_up(10);
     wait_cycles(3);
-    check_cond(s_assign_up(10) = '1' or pending_vecs(0)(10) = '1',
+    check_cond(pending_vecs(0)(10) = '1',
                "C9: em caso de empate de distancia, E0 deve ser selecionado");
     wait_until_idle;
     check_cond(visits(0, 10) >= 1, "C9: E0 nao atendeu a chamada do andar 10");

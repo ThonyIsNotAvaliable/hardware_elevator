@@ -10,8 +10,9 @@ architecture sim of tb_elevator_controller is
   constant CLK_PERIOD : time := 5 ns;
   constant ZEROS      : request_vector_t := (others => '0');
 
-  signal clk : std_logic := '0';
-  signal rst : std_logic := '1';
+  signal clk      : std_logic := '0';
+  signal rst      : std_logic := '1';
+  signal sim_done : boolean := false;
 
   -- Entradas da cabine 
   signal local_request_valid    : std_logic := '0';
@@ -48,13 +49,14 @@ begin
 
     clock_process : process
     begin
-      while true loop
+      while not sim_done loop
         clk <= '0';
         wait for CLK_PERIOD;
 
         clk <= '1';
         wait for CLK_PERIOD;
       end loop;
+      wait;
     end process;
 
     stim_proc : process
@@ -420,6 +422,7 @@ begin
 
       report "Simulacao do Cenario 5 concluida sem erros." severity note;
 
+      sim_done <= true;
       assert false
         report "Simulacao concluida com sucesso."
         severity note;
