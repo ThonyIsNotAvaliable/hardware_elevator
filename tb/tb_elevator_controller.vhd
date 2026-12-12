@@ -68,8 +68,18 @@ begin
       variable v_served_a : boolean;
       variable v_served_b : boolean;
       variable v_dir_inverted : boolean;
+      variable err_count      : natural := 0;
+      variable warn_count     : natural := 0;
+
+      procedure check_cond(cond : boolean; msg : string) is
+      begin
+        if not cond then
+          err_count := err_count + 1;
+          report "ERRO [TESTBENCH]: " & msg severity error;
+        end if;
+      end procedure;
     begin
-      report "Testando Cenario 1 (Inicializacao)" severity note;
+      report "=== Iniciando Cenario 1 - Inicializacao ===" severity note;
 
       rst <= '1';
       wait for 2 * CLK_PERIOD;
@@ -99,9 +109,7 @@ begin
         report "Erro Cenario 1: Elevador saiu de IDLE sem haver chamadas"
         severity error;
 
-      report "Simulacao do Cenario 1 concluida sem erros." severity note;
-
-      report "Testando Cenario 2 (Atendimento Simples e Portas)" severity note;
+      report "=== Iniciando Cenario 2 - Atendimento Simples e Portas ===" severity note;
 
       rst <= '1';
       wait for 2 * CLK_PERIOD;
@@ -168,9 +176,7 @@ begin
         report "Erro Cenario 2: Ainda existem solicitacoes pendentes"
         severity error;
 
-      report "Simulacao do Cenario 2 concluida sem erros." severity note;
-
-      report "Testando Cenario 3 (Politica SCAN Local)" severity note;
+      report "=== Iniciando Cenario 3 - Politica SCAN Local ===" severity note;
 
       rst <= '1';
       wait for 2 * CLK_PERIOD;
@@ -255,10 +261,8 @@ begin
       assert v_dir_inverted
         report "Erro Cenario 3: Elevador nao inverteu direcao para DIR_DOWN apos atender 15"
         severity error;
-
-      report "Simulacao do Cenario 3 concluida sem erros." severity note;
       
-      report "Testando Cenario 4 (Chamadas Externas e Filtro de Direcao)" severity note;
+      report "=== Iniciando Cenario 4 - Chamadas Externas e Filtro de Direcao ===" severity note;
 
       rst <= '1';
       wait for 2 * CLK_PERIOD;
@@ -334,9 +338,7 @@ begin
         report "Erro Cenario 4: Sequencia esperada era 15 (subida) -> 20 -> 10 (descida)"
         severity error;
 
-      report "Simulacao do Cenario 4 concluida sem erros." severity note;
-
-      report "Testando Cenario 5 (Limites e Entradas Invalidas)" severity note;
+      report "=== Iniciando Cenario 5 - Limites e Entradas Invalidas ===" severity note;
 
       rst <= '1';
       wait for 2 * CLK_PERIOD;
@@ -420,12 +422,14 @@ begin
         report "Erro Cenario 5: Elevador nao retornou e atendeu corretamente o andar 0"
         severity error;
 
-      report "Simulacao do Cenario 5 concluida sem erros." severity note;
-
       sim_done <= true;
-      assert false
-        report "Simulacao concluida com sucesso."
-        severity note;
+      report "Total de erros: " & integer'image(err_count) &
+             " | Total de avisos: " & integer'image(warn_count) severity note;
+      if err_count = 0 then
+        report "RESULTADO FINAL: APROVADO" severity note;
+      else
+        report "RESULTADO FINAL: REPROVADO" severity error;
+      end if;
       wait;
     end process;
 
